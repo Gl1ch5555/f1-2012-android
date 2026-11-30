@@ -183,6 +183,7 @@ public final class GameActivity extends SDLActivity
     protected void onResume() {
         super.onResume();
         if (mBrokenLibraries || controls == null) return;
+        TelemetryLogger.startInGameLoop(this);
         if (inputManager != null) {
             inputManager.registerInputDeviceListener(this, null);
             refreshGamepads();
@@ -201,6 +202,7 @@ public final class GameActivity extends SDLActivity
 
     @Override
     protected void onPause() {
+        TelemetryLogger.stopInGameLoop();
         if (inputManager != null) {
             inputManager.unregisterInputDeviceListener(this);
         }
@@ -230,6 +232,7 @@ public final class GameActivity extends SDLActivity
             args.add("--present_safe_area_x=100");
             args.add("--present_safe_area_y=100");
         }
+        TelemetryLogger.logSessionStart(this, args);
         return args.toArray(new String[0]);
     }
 

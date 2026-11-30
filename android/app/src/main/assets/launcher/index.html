@@ -1,0 +1,1380 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>F1 2012 Android Launcher</title>
+<style>
+  :root {
+    --teal: #007B91;
+    --teal-dark: #005C6D;
+    --cyan: #00A9C7;
+    --cyan-bright: #00C2E4;
+    --panel: rgba(7, 24, 32, 0.86);
+    --panel-alt: rgba(11, 34, 45, 0.88);
+    --black: #050709;
+    --line: rgba(255, 255, 255, 0.16);
+    --line-strong: rgba(255, 255, 255, 0.34);
+    --text: #FFFFFF;
+    --muted: #B6CDD6;
+    --dim: #7C97A3;
+    --ok: #5CE092;
+    --warn: #F0B949;
+    --err: #FF5C5C;
+    --f1-red: #E10600;
+    --strip-bg: #1A1F24;
+    --font: "Roboto Condensed", "Arial Narrow", "sans-serif-condensed", "Liberation Sans Narrow", sans-serif;
+    --mono: ui-monospace, "JetBrains Mono", "Roboto Mono", monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-radius: 0 !important;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0B1015;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  /* F1 2012 Clinical Garage Atmospheric Backdrop */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background:
+      radial-gradient(ellipse 90% 55% at 50% 0%, rgba(168, 198, 214, 0.22) 0%, rgba(28, 42, 52, 0.12) 45%, transparent 72%),
+      radial-gradient(circle at 82% 65%, rgba(225, 6, 0, 0.10) 0%, transparent 42%),
+      linear-gradient(180deg, #1E272E 0%, #10171D 48%, #070A0D 100%);
+  }
+  .backdrop::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(180deg, rgba(0,0,0,0.45), rgba(0,0,0,0.05));
+    pointer-events: none;
+  }
+  .backdrop-car {
+    position: absolute;
+    right: -2%;
+    bottom: 64px;
+    width: 58%;
+    max-width: 680px;
+    opacity: 0.14;
+    pointer-events: none;
+  }
+
+  /* App Shell */
+  .shell {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Top Calendar / Telemetry Strip (matches F1 2012 top bar) */
+  .top-strip {
+    display: flex;
+    align-items: stretch;
+    height: 34px;
+    background: rgba(0, 118, 138, 0.42);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(6px);
+    flex-shrink: 0;
+    padding: 0 18px;
+    gap: 2px;
+  }
+  .cal-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 14px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.82);
+    background: rgba(0, 123, 145, 0.28);
+    border-right: 1px solid rgba(255, 255, 255, 0.12);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .cal-item.active {
+    background: var(--cyan);
+    color: #FFFFFF;
+    box-shadow: inset 0 2px 0 #FFFFFF;
+  }
+  .cal-item .num {
+    opacity: 0.72;
+    font-weight: 400;
+  }
+  .cal-spacer {
+    flex: 1;
+  }
+  .cal-status-dot {
+    width: 7px;
+    height: 7px;
+    background: var(--ok);
+    display: inline-block;
+  }
+  .cal-status-dot.warn { background: var(--warn); }
+  .cal-status-dot.err { background: var(--err); }
+
+  /* Main Viewport */
+  .viewport {
+    flex: 1;
+    min-height: 0;
+    padding: 12px 18px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tab-pane {
+    display: none;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  .tab-pane.active {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* HOME: 2-Column Driver Comparison Style */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    height: 100%;
+    min-height: 0;
+  }
+  .f1-panel {
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-top: 2px solid var(--cyan);
+  }
+  .f1-panel-head {
+    background: var(--black);
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .f1-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .f1-mark {
+    background: var(--f1-red);
+    color: #FFFFFF;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    padding: 3px 8px;
+    text-transform: uppercase;
+  }
+  .f1-panel-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: #FFFFFF;
+  }
+  .f1-panel-sub {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--cyan-bright);
+    font-weight: 700;
+  }
+
+  .hero-stat-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: rgba(0, 139, 163, 0.22);
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .hero-stat-main {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #FFFFFF;
+  }
+  .hero-stat-tag {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--cyan-bright);
+  }
+
+  .data-rows {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 14px;
+  }
+  .data-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+  }
+  .data-row:last-child {
+    border-bottom: none;
+  }
+  .data-lbl {
+    font-size: 11.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .data-val {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: #FFFFFF;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .data-val.ok { color: var(--ok); }
+  .data-val.warn { color: var(--warn); }
+  .data-val.err { color: var(--err); }
+  .data-val.cyan { color: var(--cyan-bright); }
+
+  /* Progress Box */
+  .progress-box {
+    display: none;
+    padding: 8px 14px;
+    background: rgba(0, 0, 0, 0.45);
+    border-top: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .progress-box.show { display: block; }
+  .progress-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 5px;
+    color: #FFFFFF;
+  }
+  .progress-track {
+    width: 100%;
+    height: 7px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--cyan-bright);
+    transition: width 0.2s linear;
+  }
+
+  /* Panel Action Footer */
+  .panel-actions {
+    padding: 10px 14px;
+    background: rgba(4, 12, 16, 0.72);
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+  .btn-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(0, 123, 145, 0.34);
+    color: #FFFFFF;
+    font-family: var(--font);
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    padding: 9px 12px;
+    cursor: pointer;
+    text-align: center;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .btn:active {
+    background: var(--cyan);
+    border-color: #FFFFFF;
+  }
+  .btn:disabled {
+    opacity: 0.45;
+  }
+  .btn-primary {
+    background: var(--cyan);
+    border-color: rgba(255, 255, 255, 0.45);
+    font-size: 15px;
+    padding: 11px 14px;
+    letter-spacing: 0.10em;
+  }
+  .btn-primary:active {
+    background: var(--cyan-bright);
+  }
+  .btn-danger {
+    background: rgba(225, 6, 0, 0.78);
+    border-color: rgba(255, 120, 120, 0.5);
+  }
+
+  /* Scrollable Tabs (Graphics, Telemetry, System) */
+  .scroll-pane {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 2px;
+  }
+
+  .section-block {
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    border-top: 2px solid var(--cyan);
+  }
+  .section-head {
+    background: var(--black);
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--line);
+  }
+  .section-head .tag {
+    color: var(--cyan-bright);
+    font-size: 11px;
+  }
+
+  /* Presets Strip */
+  .preset-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .preset-btn {
+    border: 1px solid var(--line);
+    background: rgba(0, 123, 145, 0.22);
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 8px 6px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .preset-btn.active {
+    background: var(--cyan);
+    color: #FFFFFF;
+    border-color: #FFFFFF;
+  }
+
+  /* Clickable Option Rows */
+  .opt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+  }
+  .opt-row:last-child { border-bottom: none; }
+  .opt-row:active {
+    background: rgba(0, 169, 199, 0.28);
+  }
+  .opt-title {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #FFFFFF;
+  }
+  .opt-sub {
+    font-size: 11px;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+  .opt-val {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--cyan-bright);
+    text-align: right;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  /* Telemetry Grid & CPU Core Bars */
+  .tel-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .core-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    padding: 10px 14px;
+  }
+  .core-box {
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid var(--line);
+    padding: 6px 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .core-box.big {
+    border-top: 2px solid var(--cyan-bright);
+  }
+  .core-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 3px;
+  }
+  .core-mhz {
+    font-size: 13px;
+    font-weight: 700;
+    color: #FFFFFF;
+  }
+  .core-bar {
+    height: 4px;
+    background: rgba(255,255,255,0.12);
+    margin-top: 4px;
+  }
+  .core-bar-fill {
+    height: 100%;
+    background: var(--cyan-bright);
+  }
+
+  .bc-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 14px;
+  }
+  .bc-chip {
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    font-family: var(--mono);
+    border: 1px solid var(--line);
+    background: rgba(0,0,0,0.4);
+  }
+  .bc-chip.ok { color: var(--ok); border-color: rgba(92,224,146,0.4); }
+  .bc-chip.no { color: var(--warn); border-color: rgba(240,185,73,0.4); }
+
+  /* Log Viewer */
+  .log-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .log-tab {
+    border: 1px solid var(--line);
+    background: rgba(0, 123, 145, 0.25);
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+  .log-tab.active {
+    background: var(--cyan);
+    color: #FFFFFF;
+    border-color: #FFFFFF;
+  }
+  .log-pre {
+    margin: 0;
+    padding: 10px 14px;
+    background: #04070A;
+    color: #CBE3EC;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.45;
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+  }
+
+  /* Bottom Navigation Bar (matches F1 2012 solid teal bar) */
+  .bottom-nav {
+    display: flex;
+    align-items: stretch;
+    height: 42px;
+    background: var(--teal);
+    border-top: 1px solid rgba(255, 255, 255, 0.25);
+    padding: 0 18px;
+    flex-shrink: 0;
+  }
+  .nav-btn {
+    flex: 1;
+    appearance: none;
+    border: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.14);
+    background: transparent;
+    color: rgba(255, 255, 255, 0.84);
+    font-family: var(--font);
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    position: relative;
+  }
+  .nav-btn:first-child {
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .nav-btn.active {
+    background: var(--cyan-bright);
+    color: #FFFFFF;
+    box-shadow: inset 0 3px 0 #FFFFFF;
+  }
+
+  /* Bottom-most Controller Prompt Strip */
+  .prompt-strip {
+    height: 26px;
+    background: var(--strip-bg);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+  .prompt-actions {
+    display: flex;
+    gap: 14px;
+  }
+  .prompt-btn {
+    color: #FFFFFF;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .key-cap {
+    display: inline-block;
+    background: #FFFFFF;
+    color: #050709;
+    font-weight: 700;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 15px;
+  }
+
+  /* Modal Overlay (F1 2012 rectilinear dialog) */
+  .modal-back {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(3, 8, 12, 0.78);
+    backdrop-filter: blur(4px);
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-back.show { display: flex; }
+  .modal-box {
+    width: 100%;
+    max-width: 520px;
+    max-height: 86vh;
+    background: #081A22;
+    border: 1px solid var(--cyan);
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    background: var(--black);
+    padding: 10px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+  }
+  .modal-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .modal-body {
+    padding: 12px 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .modal-choice {
+    padding: 10px 12px;
+    background: rgba(0, 123, 145, 0.22);
+    border: 1px solid var(--line);
+    color: #FFFFFF;
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .modal-choice.selected {
+    background: var(--cyan);
+    border-color: #FFFFFF;
+  }
+  .modal-input {
+    width: 100%;
+    padding: 10px 12px;
+    background: #04080C;
+    border: 1px solid var(--cyan);
+    color: #FFFFFF;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    outline: none;
+    user-select: text;
+  }
+  .modal-foot {
+    padding: 10px 14px;
+    background: var(--black);
+    border-top: 1px solid var(--line);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="backdrop">
+  <svg class="backdrop-car" viewBox="0 0 600 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M40 165 L120 155 L210 120 L330 112 L420 96 L530 126 L575 148 L560 168 L470 168 L445 142 L390 142 L365 168 L175 168 L155 145 L100 145 L80 168 Z" fill="white"/>
+    <circle cx="130" cy="164" r="34" stroke="white" stroke-width="10"/>
+    <circle cx="425" cy="164" r="36" stroke="white" stroke-width="10"/>
+    <path d="M235 116 L285 88 L340 88 L355 112" stroke="#E10600" stroke-width="6"/>
+  </svg>
+</div>
+
+<div class="shell">
+  <!-- TOP CALENDAR / TELEMETRY STRIP -->
+  <header class="top-strip">
+    <div class="cal-item active" id="calStatus">
+      <span class="cal-status-dot" id="calDot"></span>
+      <span class="num">01</span>
+      <span id="calStatusTxt">ПРОВЕРКА</span>
+    </div>
+    <div class="cal-item">
+      <span class="num">02</span>
+      <span>434D0847</span>
+    </div>
+    <div class="cal-item" id="calDriver">
+      <span class="num">03</span>
+      <span id="calDriverTxt">VULKAN</span>
+    </div>
+    <div class="cal-item">
+      <span class="num">04</span>
+      <span id="calCpuTxt">CPU —%</span>
+    </div>
+    <div class="cal-spacer"></div>
+    <div class="cal-item" style="border-right:none;background:transparent">
+      <span id="calVer">v0.5.12-alpha</span>
+    </div>
+  </header>
+
+  <!-- MAIN VIEWPORT -->
+  <main class="viewport">
+    <!-- TAB 0: HOME (2-Column Driver Comparison Layout) -->
+    <section class="tab-pane active" id="tab-home">
+      <div class="compare-grid">
+        <!-- LEFT PANEL: GAME & LAUNCH -->
+        <div class="f1-panel">
+          <div class="f1-panel-head">
+            <div class="f1-brand">
+              <span class="f1-mark">F1 2012</span>
+              <span class="f1-panel-title">PADDOCK LAUNCHER</span>
+            </div>
+            <span class="f1-panel-sub">EGO 2.0 • ARM64</span>
+          </div>
+          <div class="hero-stat-row">
+            <span class="hero-stat-main" id="homeReadyTitle">ПРОВЕРКА ФАЙЛОВ</span>
+            <span class="hero-stat-tag" id="homeReadyTag">434D0847</span>
+          </div>
+          <div class="data-rows">
+            <div class="data-row">
+              <span class="data-lbl">DEFAULT.XEX</span>
+              <span class="data-val" id="rowXex">Проверка…</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">ПАПКА ИГРЫ</span>
+              <span class="data-val" id="rowFolder">f1-2012-android</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">СТАТУС ИМПОРТА</span>
+              <span class="data-val" id="rowStatus">Инициализация…</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">СВОБОДНО НА ДИСКЕ</span>
+              <span class="data-val" id="rowDisk">—</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">РЕЖИМ ЗАПУСКА</span>
+              <span class="data-val cyan">RELEASE -O3 + THINLTO</span>
+            </div>
+          </div>
+
+          <div class="progress-box" id="progressBox">
+            <div class="progress-head">
+              <span id="progressText">Загрузка…</span>
+              <span id="progressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill"></div>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <button class="btn btn-primary" id="btnPlay" type="button" style="display:none" onclick="act('play')">ИГРАТЬ</button>
+            <button class="btn btn-primary" id="btnDownload" type="button" onclick="act('download')">СКАЧАТЬ ИГРУ (GOOGLE DRIVE)</button>
+            <button class="btn btn-danger" id="btnCancelDl" type="button" style="display:none" onclick="act('cancelDownload')">ОТМЕНИТЬ ЗАГРУЗКУ</button>
+            <div class="btn-row">
+              <button class="btn" id="btnFolder" type="button" onclick="act('selectFolder')">ПАПКА ИГРЫ</button>
+              <button class="btn" id="btnArchive" type="button" onclick="act('selectArchive')">АРХИВ / ISO</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT PANEL: TELEMETRY & DRIVER -->
+        <div class="f1-panel">
+          <div class="f1-panel-head">
+            <span class="f1-panel-title">ТЕЛЕМЕТРИЯ И СИСТЕМА</span>
+            <span class="f1-panel-sub" id="homeGpuApi">VULKAN</span>
+          </div>
+          <div class="hero-stat-row">
+            <span class="hero-stat-main" id="homeGpuName">GPU ПРОБА…</span>
+            <span class="hero-stat-tag" id="homeDriverTag">СИСТЕМНЫЙ</span>
+          </div>
+          <div class="data-rows">
+            <div class="data-row">
+              <span class="data-lbl">ПРОЦЕССОР (SOC)</span>
+              <span class="data-val" id="homeCpuSoc">—</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">НАГРУЗКА / ЧАСТОТА CPU</span>
+              <span class="data-val cyan" id="homeCpuLive">—</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">ТЕМПЕРАТУРА / ОЗУ</span>
+              <span class="data-val" id="homeTempRam">—</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">ПРОФИЛЬ ГРАФИКИ</span>
+              <span class="data-val" id="homeProfile">—</span>
+            </div>
+            <div class="data-row">
+              <span class="data-lbl">ЛОГИРОВАНИЕ CPU / GPU</span>
+              <span class="data-val" id="homeTelLog">—</span>
+            </div>
+          </div>
+          <div class="panel-actions">
+            <div class="btn-row">
+              <button class="btn" type="button" onclick="act('probeDriver')">ТЕСТ ДРАЙВЕРА</button>
+              <button class="btn" type="button" onclick="openDriverModal()">ВЫБРАТЬ ДРАЙВЕР</button>
+            </div>
+            <div class="btn-row">
+              <button class="btn" type="button" onclick="switchTab('telemetry')">ЛОГИ CPU / GPU</button>
+              <button class="btn" type="button" onclick="switchTab('graphics')">НАСТРОЙКИ</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: GRAPHICS -->
+    <section class="tab-pane" id="tab-graphics">
+      <div class="scroll-pane">
+        <div class="section-block">
+          <div class="section-head">
+            <span>ПРОФИЛЬ ГРАФИКИ</span>
+            <span class="tag" id="gfxProfileTag">СВОЙ</span>
+          </div>
+          <div class="preset-grid" id="presetGrid"></div>
+          <div class="opt-row" onclick="openDriverModal()">
+            <div>
+              <div class="opt-title">ДРАЙВЕР VULKAN (ADRENOTOOLS)</div>
+              <div class="opt-sub">Turnip / Qualcomm / Системный</div>
+            </div>
+            <div class="opt-val" id="gfxDriverVal">Системный ›</div>
+          </div>
+          <div class="opt-row" onclick="act('probeDriver')">
+            <div>
+              <div class="opt-title">ТЕСТ ДРАЙВЕРА VULKAN</div>
+              <div class="opt-sub">Проверка расширений и создания VkDevice</div>
+            </div>
+            <div class="opt-val">ЗАПУСТИТЬ ›</div>
+          </div>
+          <div class="opt-row" onclick="act('toggleStretch')">
+            <div>
+              <div class="opt-title">ФОРМАТ ЭКРАНА</div>
+              <div class="opt-sub">Растянуть или сохранить 16:9</div>
+            </div>
+            <div class="opt-val" id="gfxStretchVal">НА ВЕСЬ ЭКРАН ›</div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <span>ПАРАМЕТРЫ REXGLUE / XENOS VULKAN</span>
+            <span class="tag">CVARS</span>
+          </div>
+          <div id="optionsContainer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TELEMETRY & LOGS -->
+    <section class="tab-pane" id="tab-telemetry">
+      <div class="scroll-pane">
+        <div class="tel-grid">
+          <div class="section-block">
+            <div class="section-head">
+              <span>ПРОЦЕССОР (CPU)</span>
+              <span class="tag" id="telCpuBadge">—</span>
+            </div>
+            <div class="data-rows" style="padding:2px 14px">
+              <div class="data-row"><span class="data-lbl">SOC / АРХИТЕКТУРА</span><span class="data-val" id="telSoc">—</span></div>
+              <div class="data-row"><span class="data-lbl">BIG-CORE МАСКА</span><span class="data-val cyan" id="telBigMask">—</span></div>
+              <div class="data-row"><span class="data-lbl">ТЕМПЕРАТУРА</span><span class="data-val" id="telCpuTemp">—</span></div>
+              <div class="data-row"><span class="data-lbl">ОЗУ (ИСПОЛЬЗОВАНО)</span><span class="data-val" id="telRam">—</span></div>
+            </div>
+            <div class="core-grid" id="coreGrid"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <span>ГРАФИЧЕСКИЙ ПРОЦЕССОР (GPU)</span>
+              <span class="tag" id="telGpuCompat">—</span>
+            </div>
+            <div class="data-rows" style="padding:2px 14px">
+              <div class="data-row"><span class="data-lbl">УСТРОЙСТВО</span><span class="data-val" id="telGpuName">—</span></div>
+              <div class="data-row"><span class="data-lbl">VULKAN API</span><span class="data-val cyan" id="telVkApi">—</span></div>
+              <div class="data-row"><span class="data-lbl">ДРАЙВЕР</span><span class="data-val" id="telVkDriver">—</span></div>
+              <div class="data-row"><span class="data-lbl">ЧАСТОТА / НАГРУЗКА GPU</span><span class="data-val" id="telGpuClock">—</span></div>
+              <div class="data-row"><span class="data-lbl">DESCRIPTOR SETS</span><span class="data-val" id="telDescSets">—</span></div>
+            </div>
+            <div class="bc-row" id="bcRow"></div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <span>ЛОГИРОВАНИЕ CPU / GPU И ЖУРНАЛЫ</span>
+            <span class="tag" id="logFileBadge">f1_2012/user/logs</span>
+          </div>
+          <div class="opt-row" onclick="act('toggleTelemetryLogging')">
+            <div>
+              <div class="opt-title">ЗАПИСЬ ТЕЛЕМЕТРИИ CPU / GPU ВО ВРЕМЯ ИГРЫ</div>
+              <div class="opt-sub">Пишет частоты, нагрузку, температуру и ОЗУ в cpu_gpu_telemetry.log каждые 2 сек</div>
+            </div>
+            <div class="opt-val" id="telLogToggleVal">ВКЛ ›</div>
+          </div>
+          <div class="log-toolbar">
+            <button class="log-tab active" data-log="telemetry" onclick="selectLog('telemetry')">CPU / GPU ТЕЛЕМЕТРИЯ</button>
+            <button class="log-tab" data-log="native" onclick="selectLog('native')">ДВИЖОК (REXGLUE)</button>
+            <button class="log-tab" data-log="crash" onclick="selectLog('crash')">JAVA CRASH</button>
+            <span style="flex:1"></span>
+            <button class="log-tab" onclick="refreshLog()">↻ ОБНОВИТЬ</button>
+            <button class="log-tab" onclick="act('exportZip')">СОХРАНИТЬ ZIP</button>
+          </div>
+          <pre class="log-pre" id="logPre">Загрузка лога…</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SYSTEM -->
+    <section class="tab-pane" id="tab-system">
+      <div class="scroll-pane">
+        <div class="section-block">
+          <div class="section-head">
+            <span>СОХРАНЕНИЯ, ДИАГНОСТИКА И ОБНОВЛЕНИЯ</span>
+            <span class="tag" id="sysVerTag">v0.5.12-alpha</span>
+          </div>
+          <div class="opt-row" onclick="act('openSaves')">
+            <div>
+              <div class="opt-title">СОХРАНЕНИЯ ИГРЫ</div>
+              <div class="opt-sub">Экспорт, импорт и резервная копия профиля</div>
+            </div>
+            <div class="opt-val">ОТКРЫТЬ ›</div>
+          </div>
+          <div class="opt-row" onclick="act('exportZip')">
+            <div>
+              <div class="opt-title">СОБРАТЬ ДИАГНОСТИЧЕСКИЙ ZIP</div>
+              <div class="opt-sub">Модель, GPU, телеметрия CPU/GPU, native-логи и logcat</div>
+            </div>
+            <div class="opt-val">СОХРАНИТЬ ZIP ›</div>
+          </div>
+          <div class="opt-row" onclick="act('exportGithub')">
+            <div>
+              <div class="opt-title">ОТПРАВИТЬ БАГ-РЕПОРТ НА GITHUB</div>
+              <div class="opt-sub">Сохранить ZIP и открыть форму Issue</div>
+            </div>
+            <div class="opt-val">GITHUB ›</div>
+          </div>
+          <div class="opt-row" onclick="act('checkUpdates')">
+            <div>
+              <div class="opt-title">ПРОВЕРИТЬ ОБНОВЛЕНИЯ</div>
+              <div class="opt-sub" id="sysUpdateSub">Текущая сборка</div>
+            </div>
+            <div class="opt-val" id="sysUpdateVal">ПРОВЕРИТЬ ›</div>
+          </div>
+          <div class="opt-row" onclick="act('resetOptions')">
+            <div>
+              <div class="opt-title">СБРОСИТЬ НАСТРОЙКИ ГРАФИКИ</div>
+              <div class="opt-sub">Вернуть рекомендованные значения для EGO 2.0</div>
+            </div>
+            <div class="opt-val" style="color:var(--warn)">СБРОСИТЬ ›</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- BOTTOM NAVIGATION BAR (Solid Teal like F1 2012) -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="home" onclick="switchTab('home')">ГЛАВНАЯ</button>
+    <button class="nav-btn" data-tab="graphics" onclick="switchTab('graphics')">ГРАФИКА</button>
+    <button class="nav-btn" data-tab="telemetry" onclick="switchTab('telemetry')">ТЕЛЕМЕТРИЯ</button>
+    <button class="nav-btn" data-tab="system" onclick="switchTab('system')">СИСТЕМА</button>
+  </nav>
+
+  <!-- BOTTOM PROMPT STRIP -->
+  <footer class="prompt-strip">
+    <span id="stripInfo">F1 2012 ANDROID • REXGLUE EGO 2.0</span>
+    <div class="prompt-actions">
+      <span class="prompt-btn" onclick="refreshTelemetry(true)"><span class="key-cap">↻</span> ТЕЛЕМЕТРИЯ</span>
+      <span class="prompt-btn" onclick="act('exportZip')"><span class="key-cap">ZIP</span> ДИАГНОСТИКА</span>
+    </div>
+  </footer>
+</div>
+
+<!-- IN-PAGE RECTILINEAR MODAL -->
+<div class="modal-back" id="modalBack" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span class="modal-title" id="modalTitle">ВЫБОР</span>
+      <button class="btn" style="padding:3px 10px" type="button" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  let STATE = null;
+  let TELEMETRY = null;
+  let ACTIVE_TAB = 'home';
+  let ACTIVE_LOG = 'telemetry';
+
+  const hasBridge = () => typeof window.AndroidBridge !== 'undefined';
+
+  window.act = function(name, arg1, arg2) {
+    if (!hasBridge()) return;
+    switch (name) {
+      case 'play': window.AndroidBridge.play(); break;
+      case 'download': window.AndroidBridge.promptDownload(); break;
+      case 'cancelDownload': window.AndroidBridge.cancelDownload(); break;
+      case 'selectFolder': window.AndroidBridge.selectGameFolder(); break;
+      case 'selectArchive': window.AndroidBridge.selectLocalArchive(); break;
+      case 'probeDriver': window.AndroidBridge.probeDriver(); break;
+      case 'toggleStretch': window.AndroidBridge.toggleStretch(); break;
+      case 'toggleTelemetryLogging': window.AndroidBridge.toggleTelemetryLogging(); break;
+      case 'openSaves': window.AndroidBridge.openSavesMenu(); break;
+      case 'exportZip': window.AndroidBridge.exportDiagnostics(2); break;
+      case 'exportGithub': window.AndroidBridge.exportDiagnostics(1); break;
+      case 'checkUpdates': window.AndroidBridge.checkUpdates(); break;
+      case 'resetOptions': window.AndroidBridge.resetOptions(); break;
+      case 'setOption': window.AndroidBridge.setOption(arg1, arg2); break;
+      case 'applyProfile': window.AndroidBridge.applyProfile(arg1); break;
+      case 'selectDriver': window.AndroidBridge.selectDriver(arg1); break;
+      case 'importDriver': window.AndroidBridge.importDriverZip(); break;
+      case 'removeDriver': window.AndroidBridge.removeDriver(arg1); break;
+    }
+  };
+
+  window.switchTab = function(tab) {
+    ACTIVE_TAB = tab;
+    document.querySelectorAll('.tab-pane').forEach(el => {
+      el.classList.toggle('active', el.id === 'tab-' + tab);
+    });
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    if (tab === 'telemetry') {
+      refreshTelemetry(true);
+      refreshLog();
+    }
+  };
+
+  window.selectLog = function(id) {
+    ACTIVE_LOG = id;
+    document.querySelectorAll('.log-tab[data-log]').forEach(b => {
+      b.classList.toggle('active', b.dataset.log === id);
+    });
+    refreshLog();
+  };
+
+  window.refreshLog = function() {
+    if (!hasBridge()) return;
+    const txt = window.AndroidBridge.readLogTail(ACTIVE_LOG);
+    const pre = document.getElementById('logPre');
+    pre.textContent = txt || 'Лог пуст.';
+    pre.scrollTop = pre.scrollHeight;
+  };
+
+  window.refreshTelemetry = function() {
+    if (!hasBridge()) return;
+    try {
+      const raw = window.AndroidBridge.getTelemetryJson();
+      if (raw) {
+        TELEMETRY = JSON.parse(raw);
+        renderTelemetry();
+      }
+    } catch (e) {}
+  };
+
+  window.onNativeState = function(jsonStr) {
+    try {
+      STATE = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+      renderState();
+    } catch (e) {}
+  };
+
+  window.onNativeTelemetry = function(jsonStr) {
+    try {
+      TELEMETRY = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+      renderTelemetry();
+    } catch (e) {}
+  };
+
+  window.openDownloadModal = function(lastUrl) {
+    document.getElementById('modalTitle').textContent = 'СКАЧАТЬ ФАЙЛЫ F1 2012';
+    document.getElementById('modalBody').innerHTML = `
+      <div style="color:var(--muted);font-size:12.5px;margin-bottom:4px">
+        Вставьте ссылку на Google Диск или прямой ZIP/7Z/ISO архив с игрой (должен содержать default.xex):
+      </div>
+      <input class="modal-input" id="dlUrlInput" type="url" placeholder="https://drive.google.com/file/d/..." value="${esc(lastUrl || '')}">
+    `;
+    document.getElementById('modalFoot').innerHTML = `
+      <button class="btn" type="button" onclick="closeModal()">ОТМЕНА</button>
+      <button class="btn btn-primary" style="padding:8px 16px;font-size:12.5px" type="button" onclick="submitDownloadUrl()">СКАЧАТЬ</button>
+    `;
+    document.getElementById('modalBack').classList.add('show');
+  };
+
+  window.submitDownloadUrl = function() {
+    const val = (document.getElementById('dlUrlInput').value || '').trim();
+    closeModal();
+    if (val && hasBridge()) window.AndroidBridge.startDownloadUrl(val);
+  };
+
+  window.openDriverModal = function() {
+    if (!STATE) return;
+    document.getElementById('modalTitle').textContent = 'ДРАЙВЕР VULKAN (ADRENOTOOLS)';
+    const drivers = STATE.drivers || [];
+    const cur = STATE.selectedDriverId || '';
+    let html = `
+      <button class="modal-choice ${cur === '' ? 'selected' : ''}" onclick="act('selectDriver','');closeModal()">
+        <span>СИСТЕМНЫЙ ДРАЙВЕР (ПО УМОЛЧАНИЮ)</span>
+        <span>${cur === '' ? '✓' : ''}</span>
+      </button>
+    `;
+    for (const d of drivers) {
+      const sel = d.id === cur;
+      html += `
+        <div style="display:flex;gap:6px">
+          <button class="modal-choice ${sel ? 'selected' : ''}" style="flex:1" onclick="act('selectDriver','${esc(d.id)}');closeModal()">
+            <span>${esc(d.name)}</span>
+            <span>${sel ? '✓' : ''}</span>
+          </button>
+          <button class="btn btn-danger" style="padding:0 12px" onclick="act('removeDriver','${esc(d.id)}');closeModal()">✕</button>
+        </div>
+      `;
+    }
+    document.getElementById('modalBody').innerHTML = html;
+    document.getElementById('modalFoot').innerHTML = `
+      <button class="btn" type="button" onclick="closeModal();act('importDriver')">ИМПОРТ ZIP</button>
+      <button class="btn" type="button" onclick="closeModal()">ЗАКРЫТЬ</button>
+    `;
+    document.getElementById('modalBack').classList.add('show');
+  };
+
+  function openOptionModal(opt) {
+    document.getElementById('modalTitle').textContent = opt.title;
+    let html = '';
+    for (let i = 0; i < opt.values.length; i++) {
+      const val = opt.values[i];
+      const lbl = opt.labels[i];
+      const sel = val === opt.value;
+      html += `
+        <button class="modal-choice ${sel ? 'selected' : ''}" onclick="act('setOption','${esc(opt.key)}','${esc(val)}');closeModal()">
+          <span>${esc(lbl)}</span>
+          <span>${sel ? '✓' : ''}</span>
+        </button>
+      `;
+    }
+    document.getElementById('modalBody').innerHTML = html;
+    document.getElementById('modalFoot').innerHTML = `<button class="btn" type="button" onclick="closeModal()">ОТМЕНА</button>`;
+    document.getElementById('modalBack').classList.add('show');
+  }
+
+  window.closeModal = function() {
+    document.getElementById('modalBack').classList.remove('show');
+  };
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+
+  function renderState() {
+    if (!STATE) return;
+    document.getElementById('calVer').textContent = 'v' + STATE.version;
+    document.getElementById('sysVerTag').textContent = 'v' + STATE.version;
+    document.getElementById('stripInfo').textContent = `F1 2012 ANDROID • v${STATE.version} • ${STATE.deviceModel || ''}`;
+
+    const ready = !!STATE.hasXex;
+    const dot = document.getElementById('calDot');
+    dot.className = 'cal-status-dot ' + (ready ? '' : 'warn');
+    document.getElementById('calStatusTxt').textContent = ready ? 'ГОТОВО' : 'НЕТ XEX';
+    document.getElementById('calDriverTxt').textContent = STATE.driverName || 'СИСТЕМНЫЙ';
+
+    document.getElementById('homeReadyTitle').textContent = ready ? 'ГОТОВО К ГОНКЕ' : 'ТРЕБУЮТСЯ ФАЙЛЫ';
+    const rowXex = document.getElementById('rowXex');
+    rowXex.textContent = ready ? 'НАЙДЕН ✓' : 'НЕ НАЙДЕН ✗';
+    rowXex.className = 'data-val ' + (ready ? 'ok' : 'err');
+    document.getElementById('rowFolder').textContent = STATE.gameFolder || 'f1-2012-android';
+    document.getElementById('rowStatus').textContent = STATE.importStatus || '—';
+
+    const busy = !!STATE.busy;
+    const dlActive = !!STATE.downloading;
+    const pBox = document.getElementById('progressBox');
+    pBox.classList.toggle('show', dlActive);
+    if (dlActive) {
+      document.getElementById('progressText').textContent = STATE.progressText || 'Загрузка…';
+      document.getElementById('progressPct').textContent = (STATE.progressPercent || 0) + '%';
+      document.getElementById('progressFill').style.width = Math.max(0, Math.min(100, STATE.progressPercent || 0)) + '%';
+    }
+
+    const btnPlay = document.getElementById('btnPlay');
+    const btnDl = document.getElementById('btnDownload');
+    const btnCancel = document.getElementById('btnCancelDl');
+    btnPlay.style.display = (ready && !dlActive) ? 'block' : 'none';
+    btnDl.style.display = (!ready && !dlActive) ? 'block' : 'none';
+    btnCancel.style.display = STATE.canCancelDownload ? 'block' : 'none';
+    btnDl.textContent = STATE.resumableDownload ? 'ПРОДОЛЖИТЬ ЗАГРУЗКУ (GOOGLE DRIVE)' : 'СКАЧАТЬ ИГРУ (GOOGLE DRIVE)';
+    btnPlay.disabled = busy;
+    btnDl.disabled = busy;
+    document.getElementById('btnFolder').disabled = busy;
+    document.getElementById('btnArchive').disabled = busy;
+    document.getElementById('btnFolder').textContent = ready ? 'СМЕНИТЬ ПАПКУ' : 'ПАПКА ИГРЫ';
+
+    // Right panel & Graphics
+    document.getElementById('homeDriverTag').textContent = (STATE.driverName || 'Системный').toUpperCase();
+    document.getElementById('homeProfile').textContent = (STATE.profileName || 'Свой').toUpperCase();
+    document.getElementById('gfxProfileTag').textContent = (STATE.profileName || 'Свой').toUpperCase();
+    document.getElementById('gfxDriverVal').textContent = (STATE.driverName || 'Системный') + ' ›';
+    document.getElementById('gfxStretchVal').textContent = (STATE.stretch ? 'На весь экран' : 'Оригинал 16:9') + ' ›';
+
+    const telOn = STATE.telemetryLogging !== false;
+    const telText = telOn ? 'ВКЛ (user/logs)' : 'ВЫКЛ';
+    document.getElementById('homeTelLog').textContent = telText;
+    document.getElementById('homeTelLog').className = 'data-val ' + (telOn ? 'ok' : 'warn');
+    document.getElementById('telLogToggleVal').textContent = (telOn ? 'ВКЛ' : 'ВЫКЛ') + ' ›';
+
+    document.getElementById('sysUpdateSub').textContent = STATE.checkingUpdates ? 'Проверка GitHub…' : ('Версия ' + STATE.version);
+
+    // Presets
+    const presets = [
+      { idx: 0, label: 'БАТАРЕЯ' },
+      { idx: 1, label: 'БАЛАНС' },
+      { idx: 2, label: 'FPS' },
+      { idx: 3, label: 'КАЧЕСТВО' },
+      { idx: 4, label: 'ВОССТ.' }
+    ];
+    const pGrid = document.getElementById('presetGrid');
+    pGrid.innerHTML = '';
+    for (const p of presets) {
+      if (p.idx === 4 && !STATE.hasPresetBackup) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'preset-btn';
+      b.textContent = p.label;
+      b.onclick = () => act('applyProfile', p.idx);
+      pGrid.appendChild(b);
+    }
+
+    // Options
+    const oc = document.getElementById('optionsContainer');
+    oc.innerHTML = '';
+    for (const opt of (STATE.options || [])) {
+      const row = document.createElement('div');
+      row.className = 'opt-row';
+      row.innerHTML = `
+        <div>
+          <div class="opt-title">${esc(opt.title)}</div>
+          <div class="opt-sub">--${esc(opt.cvar)}=${esc(opt.value || 'auto')}</div>
+        </div>
+        <div class="opt-val">${esc(opt.label)} ›</div>
+      `;
+      row.onclick = () => openOptionModal(opt);
+      oc.appendChild(row);
+    }
+  }
+
+  function renderTelemetry() {
+    if (!TELEMETRY) return;
+    const cpu = TELEMETRY.cpu || {};
+    const gpu = TELEMETRY.gpu || {};
+    const mem = TELEMETRY.memory || {};
+
+    const cpuPct = cpu.usagePercent >= 0 ? cpu.usagePercent + '%' : '—';
+    const bigMhz = cpu.bigAvgMhz > 0 ? cpu.bigAvgMhz + ' MHz' : (cpu.maxClockMhz ? cpu.maxClockMhz + ' MHz' : '—');
+    const tempStr = cpu.maxTempC > 0 ? cpu.maxTempC + '°C' : '—';
+
+    document.getElementById('calCpuTxt').textContent = `CPU ${cpuPct} • ${tempStr}`;
+    document.getElementById('rowDisk').textContent = mem.storageFreeGb ? `${mem.storageFreeGb} / ${mem.storageTotalGb} ГБ` : '—';
+
+    document.getElementById('homeGpuName').textContent = gpu.gpu || 'VULKAN GPU';
+    document.getElementById('homeGpuApi').textContent = gpu.vulkan ? ('VULKAN ' + gpu.vulkan) : 'VULKAN';
+    document.getElementById('homeCpuSoc').textContent = cpu.soc || 'ARM64';
+    document.getElementById('homeCpuLive').textContent = `${cpuPct} • BIG ${bigMhz}`;
+    document.getElementById('homeTempRam').textContent = `${tempStr} • ОЗУ ${mem.availMb || 0}/${mem.totalMb || 0} МБ`;
+
+    // Telemetry Tab
+    document.getElementById('telCpuBadge').textContent = `${cpuPct} • ${cpu.coreCount || 0} ЯДЕР`;
+    document.getElementById('telSoc').textContent = `${cpu.soc || '—'} (${cpu.abi || 'arm64'})`;
+    document.getElementById('telBigMask').textContent = cpu.bigCoreMask ? `[${cpu.bigCoreMask}]` : 'ВСЕ ЯДРА';
+    document.getElementById('telCpuTemp').textContent = tempStr;
+    document.getElementById('telRam').textContent = `${mem.usedMb || 0} / ${mem.totalMb || 0} МБ (своб. ${mem.availMb || 0} МБ)`;
+
+    const cGrid = document.getElementById('coreGrid');
+    cGrid.innerHTML = '';
+    for (const c of (cpu.cores || [])) {
+      const pct = c.maxMhz > 0 ? Math.min(100, Math.round((c.curMhz * 100) / c.maxMhz)) : 0;
+      const box = document.createElement('div');
+      box.className = 'core-box ' + (c.cluster === 'BIG' ? 'big' : '');
+      box.innerHTML = `
+        <div class="core-top">
+          <span>CPU${c.id} · ${c.cluster}</span>
+          <span>${c.online ? (pct + '%') : 'OFF'}</span>
+        </div>
+        <div class="core-mhz">${c.online ? (c.curMhz + ' MHz') : 'OFFLINE'}</div>
+        <div class="core-bar"><div class="core-bar-fill" style="width:${pct}%"></div></div>
+      `;
+      cGrid.appendChild(box);
+    }
+
+    const compat = gpu.compatible !== false;
+    const gBadge = document.getElementById('telGpuCompat');
+    gBadge.textContent = compat ? 'СОВМЕСТИМ ✓' : 'ОГРАНИЧЕН !';
+    gBadge.style.color = compat ? 'var(--ok)' : 'var(--warn)';
+
+    document.getElementById('telGpuName').textContent = gpu.gpu || 'недоступно';
+    document.getElementById('telVkApi').textContent = gpu.vulkan || '—';
+    document.getElementById('telVkDriver').textContent = gpu.driverName ? `${gpu.selectedDriver} (${gpu.driverName})` : (gpu.selectedDriver || 'Системный');
+    const gClk = gpu.clockMhz > 0 ? `${gpu.clockMhz} MHz` : 'n/a';
+    const gBusy = gpu.busyPercent >= 0 ? `${gpu.busyPercent}%` : 'n/a';
+    document.getElementById('telGpuClock').textContent = (gpu.clockMhz > 0 || gpu.busyPercent >= 0) ? `${gClk} • ${gBusy}` : 'Sysfs закрыт (без root)';
+    document.getElementById('telDescSets').textContent = gpu.maxBoundDescriptorSets || '—';
+
+    const bcRow = document.getElementById('bcRow');
+    bcRow.innerHTML = '';
+    const fmts = gpu.textureFormats || {};
+    for (const k of ['BC1', 'BC2', 'BC3', 'BC4', 'BC5']) {
+      if (k in fmts) {
+        const chip = document.createElement('span');
+        chip.className = 'bc-chip ' + (fmts[k] ? 'ok' : 'no');
+        chip.textContent = `${k}: ${fmts[k] ? 'HW' : 'CPU'}`;
+        bcRow.appendChild(chip);
+      }
+    }
+  }
+
+  // Boot
+  if (hasBridge()) {
+    try {
+      const s = window.AndroidBridge.getStateJson();
+      if (s) onNativeState(s);
+    } catch (e) {}
+    refreshTelemetry();
+    refreshLog();
+    setInterval(refreshTelemetry, 1500);
+  }
+})();
+</script>
+</body>
+</html>

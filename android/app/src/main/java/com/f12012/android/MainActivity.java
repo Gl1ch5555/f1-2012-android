@@ -2,19 +2,13 @@ package com.f12012.android;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.util.TypedValue;
-import android.widget.ImageView;
-import android.widget.ProgressBar;
-import android.widget.ScrollView;
-import android.content.Intent;
-import android.content.ClipData;
-import android.content.ActivityNotFoundException;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,15 +16,17 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
-import androidx.documentfile.provider.DocumentFile;
 import androidx.core.content.FileProvider;
+import androidx.documentfile.provider.DocumentFile;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -51,6 +47,10 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_DRIVER_PROBE = 46;
     private static final int REQUEST_ARCHIVE_FILE = 47;
     private static final int REQUEST_NOTIF_PERM = 48;
+
+    private static final String TREE_URI = "tree_uri";
+    static final String GAME_FOLDER_NAME = "f1-2012-android";
+
     private boolean playAfterProbe;
     private String pendingDownloadUrl;
     private boolean launcherResumed;
@@ -58,18 +58,21 @@ public final class MainActivity extends Activity {
     private ReleaseUpdates.Result pendingUpdate;
     private boolean pendingUpdateManual;
 
-    private static final String TREE_URI = "tree_uri";
-    static final String GAME_FOLDER_NAME = "f1-2012-android";
-
-    private TextView importStatus;
-    private Button selectFolder;
-    private Button launchGame;
-    private Button sendReport;
     private File pendingReport;
     private boolean pendingGithub;
     private LauncherSaves launcherSaves;
     private final ExecutorService importer = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private WebView webView;
+    private boolean pageLoaded;
+
+    private boolean uiBusy;
+    private boolean uiDownloading;
+    private boolean uiCanCancelDownload;
+    private String uiProgressText = "";
+    private int uiProgressPercent;
+    private String uiImportStatus = "Инициализация…";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -83,13 +86,15 @@ public final class MainActivity extends Activity {
             }
         }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN |
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        setContentView(buildScreen());
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+
+        setContentView(buildWebScreen());
+
         launcherSaves = new LauncherSaves(this, importer, busy -> {
-            launchGame.setEnabled(!busy);
-            selectFolder.setEnabled(!busy);
+            uiBusy = busy;
+            pushStateToWeb();
         });
         launcherSaves.recover();
         GameDownloader.cleanupTempFiles(sharedGameRoot());
@@ -97,17 +102,34 @@ public final class MainActivity extends Activity {
         checkUpdates(false);
     }
 
+    private View buildWebScreen() {
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#0B1015"));
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setBuiltInZoomControls(false);
+        ws.setDisplayZoomControls(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.addJavascriptInterface(new LauncherBridge(), "AndroidBridge");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                pushStateToWeb();
+            }
+        });
+        webView.loadUrl("file:///android_asset/launcher/index.html");
+        return webView;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         launcherResumed = true;
-        if (optionsList != null) {
-            refreshOptions();
-        }
-        if (checksList != null && hasStorageAccess()) {
-            showChecks(sharedGameRoot());
-        }
         attachDownloadService();
+        pushStateToWeb();
         if (pendingUpdate != null) {
             ReleaseUpdates.Result result = pendingUpdate;
             pendingUpdate = null;
@@ -115,30 +137,262 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onPause() {
+    @Override
+    protected void onPause() {
         launcherResumed = false;
         DownloadService.setListener(null);
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
+        importer.shutdown();
+        super.onDestroy();
+    }
+
+    // ---- JS Bridge -----------------------------------------------------------------------------------------
+
+    final class LauncherBridge {
+        @JavascriptInterface
+        public String getStateJson() {
+            return buildStateJson();
+        }
+
+        @JavascriptInterface
+        public String getTelemetryJson() {
+            return HardwareTelemetry.snapshot(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public String readLogTail(String id) {
+            return TelemetryLogger.readLogTail(MainActivity.this, id, 32 * 1024);
+        }
+
+        @JavascriptInterface
+        public void play() {
+            mainHandler.post(MainActivity.this::play);
+        }
+
+        @JavascriptInterface
+        public void promptDownload() {
+            mainHandler.post(MainActivity.this::promptOrStartDownload);
+        }
+
+        @JavascriptInterface
+        public void startDownloadUrl(String url) {
+            mainHandler.post(() -> {
+                if (url != null && !url.trim().isEmpty()) {
+                    String clean = url.trim();
+                    getPreferences(MODE_PRIVATE).edit().putString("last_download_url", clean).apply();
+                    startDownload(clean);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelDownload() {
+            mainHandler.post(() -> DownloadService.cancel(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public void selectGameFolder() {
+            mainHandler.post(MainActivity.this::selectGameFolderInternal);
+        }
+
+        @JavascriptInterface
+        public void selectLocalArchive() {
+            mainHandler.post(MainActivity.this::selectLocalArchiveInternal);
+        }
+
+        @JavascriptInterface
+        public void probeDriver() {
+            mainHandler.post(() -> MainActivity.this.probeDriver(false));
+        }
+
+        @JavascriptInterface
+        public void toggleStretch() {
+            mainHandler.post(() -> {
+                SharedPreferences controls = getSharedPreferences("nfsmw_controls", MODE_PRIVATE);
+                boolean stretch = controls.getBoolean("stretch", true);
+                controls.edit().putBoolean("stretch", !stretch).apply();
+                pushStateToWeb();
+            });
+        }
+
+        @JavascriptInterface
+        public void toggleTelemetryLogging() {
+            mainHandler.post(() -> {
+                TelemetryLogger.setEnabled(MainActivity.this, !TelemetryLogger.isEnabled(MainActivity.this));
+                pushStateToWeb();
+            });
+        }
+
+        @JavascriptInterface
+        public void setOption(String key, String value) {
+            mainHandler.post(() -> {
+                try {
+                    GameOptions.set(MainActivity.this, key, value);
+                    pushStateToWeb();
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void applyProfile(int index) {
+            mainHandler.post(() -> MainActivity.this.applyProfile(index));
+        }
+
+        @JavascriptInterface
+        public void resetOptions() {
+            mainHandler.post(() -> {
+                GameOptions.prefs(MainActivity.this).edit().clear().apply();
+                setImportStatus("Настройки графики сброшены на рекомендованные.");
+                pushStateToWeb();
+            });
+        }
+
+        @JavascriptInterface
+        public void selectDriver(String id) {
+            mainHandler.post(() -> {
+                GpuDrivers.select(MainActivity.this, id == null ? "" : id);
+                pushStateToWeb();
+            });
+        }
+
+        @JavascriptInterface
+        public void importDriverZip() {
+            mainHandler.post(() -> {
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                        .addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(picker, REQUEST_DRIVER_ZIP);
+            });
+        }
+
+        @JavascriptInterface
+        public void removeDriver(String id) {
+            mainHandler.post(() -> {
+                for (GpuDrivers.Driver d : GpuDrivers.list(MainActivity.this)) {
+                    if (d.id.equals(id)) {
+                        try {
+                            GpuDrivers.remove(MainActivity.this, d);
+                            pushStateToWeb();
+                        } catch (IOException error) {
+                            reportError(error.getMessage());
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openSavesMenu() {
+            mainHandler.post(() -> {
+                if (launcherSaves != null) launcherSaves.menu();
+            });
+        }
+
+        @JavascriptInterface
+        public void exportDiagnostics(int destination) {
+            mainHandler.post(() -> prepareReport(destination));
+        }
+
+        @JavascriptInterface
+        public void checkUpdates() {
+            mainHandler.post(() -> MainActivity.this.checkUpdates(true));
+        }
+    }
+
+    private String buildStateJson() {
+        JSONObject root = new JSONObject();
+        try {
+            File gameRoot = sharedGameRoot();
+            boolean hasXex = hasStorageAccess() && isValidGameFolder(gameRoot);
+            GpuDrivers.Driver selected = GpuDrivers.selected(this);
+            SharedPreferences controls = getSharedPreferences("nfsmw_controls", MODE_PRIVATE);
+
+            root.put("version", ReleaseUpdates.installed(this));
+            root.put("deviceModel", Build.MANUFACTURER.toUpperCase() + " " + Build.MODEL);
+            root.put("hasXex", hasXex);
+            root.put("gameFolder", GAME_FOLDER_NAME);
+            root.put("importStatus", uiImportStatus);
+            root.put("busy", uiBusy);
+            root.put("downloading", uiDownloading);
+            root.put("canCancelDownload", uiCanCancelDownload);
+            root.put("progressText", uiProgressText);
+            root.put("progressPercent", uiProgressPercent);
+            root.put("resumableDownload", GameDownloader.hasResumableDownload(gameRoot));
+            root.put("driverName", selected == null ? "Системный" : selected.name);
+            root.put("selectedDriverId", GpuDrivers.selectedId(this));
+            root.put("profileName", profileLabel());
+            root.put("hasPresetBackup", GameOptions.prefs(this).getBoolean("preset_has_backup", false));
+            root.put("stretch", controls.getBoolean("stretch", true));
+            root.put("telemetryLogging", TelemetryLogger.isEnabled(this));
+            root.put("checkingUpdates", checkingUpdates);
+
+            JSONArray driversArr = new JSONArray();
+            for (GpuDrivers.Driver d : GpuDrivers.list(this)) {
+                driversArr.put(new JSONObject().put("id", d.id).put("name", d.name));
+            }
+            root.put("drivers", driversArr);
+
+            JSONArray optsArr = new JSONArray();
+            for (GameOptions.Option opt : GameOptions.ALL) {
+                String val = GameOptions.get(this, opt.key);
+                JSONObject o = new JSONObject()
+                        .put("key", opt.key)
+                        .put("title", opt.title)
+                        .put("cvar", opt.cvar)
+                        .put("value", val)
+                        .put("label", opt.label(val))
+                        .put("values", new JSONArray(opt.values))
+                        .put("labels", new JSONArray(opt.labels));
+                optsArr.put(o);
+            }
+            root.put("options", optsArr);
+        } catch (Exception ignored) {
+        }
+        return root.toString();
+    }
+
+    private void pushStateToWeb() {
+        if (webView == null || !pageLoaded) return;
+        final String json = buildStateJson();
+        mainHandler.post(() -> {
+            if (webView != null && !isFinishing() && !isDestroyed()) {
+                webView.evaluateJavascript("if(window.onNativeState)window.onNativeState(" + JSONObject.quote(json) + ");", null);
+            }
+        });
+    }
+
+    // ---- Updates -------------------------------------------------------------------------------------------
+
     private void checkUpdates(boolean manual) {
         if (checkingUpdates) return;
         checkingUpdates = true;
-        if (optionsList != null) refreshOptions();
+        pushStateToWeb();
         ReleaseUpdates.check(this, manual, result -> {
             if (isFinishing() || isDestroyed()) return;
             checkingUpdates = false;
-            refreshOptions();
+            pushStateToWeb();
             if (!launcherResumed) {
-                pendingUpdate = result; pendingUpdateManual = manual;
-            } else showUpdate(result, manual);
+                pendingUpdate = result;
+                pendingUpdateManual = manual;
+            } else {
+                showUpdate(result, manual);
+            }
         });
     }
 
     private void showUpdate(ReleaseUpdates.Result result, boolean manual) {
         if (result.error != null) {
             if (manual) reportError(result.error);
-            return;  // Offline/rate-limited checks never affect playing.
+            return;
         }
         if (!ReleaseVersion.newer(result.tag, ReleaseUpdates.installed(this))) {
             if (manual) new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -147,284 +401,23 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("ОК", null).show();
             return;
         }
-        android.content.SharedPreferences updates = ReleaseUpdates.prefs(this);
+        SharedPreferences updates = ReleaseUpdates.prefs(this);
         if (!manual && result.tag.equals(updates.getString("notified_tag", ""))) return;
         updates.edit().putString("notified_tag", result.tag).apply();
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Доступна новая версия: " + result.tag)
                 .setMessage("Можно обновиться на GitHub или продолжить играть. Установите новый APK поверх текущего, чтобы сохранить настройки.")
                 .setPositiveButton("Обновить", (dialog, which) -> {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(result.url))); }
-                    catch (ActivityNotFoundException error) { reportError("Не найдено приложение для открытия GitHub."); }
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(result.url)));
+                    } catch (ActivityNotFoundException error) {
+                        reportError("Не найдено приложение для открытия GitHub.");
+                    }
                 })
                 .setNegativeButton("Позже", null).show();
     }
 
-    // ---- Screen --------------------------------------------------------------------------------------------
-
-    private static final int ACCENT = 0xFFE10600;
-    private LinearLayout checksList;
-    private LinearLayout optionsList;
-    private LinearLayout systemList;
-    private LinearLayout shaderPanel;
-    private ProgressBar shaderProgress;
-    private TextView shaderText;
-    private Button cancelDownload;
-    private ShaderBuilder shaderBuilder;
-    private Button downloadGame;
-    private Button settingsButton;
-    private AlertDialog settingsDialog;
-
-    private View tabHome;
-    private View tabGraphics;
-    private View tabSystem;
-    private Button[] navTabs;
-    private TextView driverChip;
-    private int activeTab = 0;
-
-    private View buildScreen() {
-        FrameLayout screen = new FrameLayout(this);
-        screen.addView(new F1BackdropView(this), new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        View topStripe = new View(this);
-        topStripe.setBackgroundColor(ACCENT);
-        screen.addView(topStripe, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(14), dp(22), dp(14));
-        screen.addView(root, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        // ---- Top Paddock Bar ----
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams topBarLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        topBarLp.bottomMargin = dp(12);
-        root.addView(topBar, topBarLp);
-
-        LinearLayout brandBox = new LinearLayout(this);
-        brandBox.setOrientation(LinearLayout.HORIZONTAL);
-        brandBox.setGravity(Gravity.CENTER_VERTICAL);
-        TextView badge = label("F1 2012", 13, Color.WHITE, true);
-        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(ACCENT);
-        badgeBg.setCornerRadius(dp(6));
-        badge.setBackground(badgeBg);
-        brandBox.addView(badge);
-
-        TextView verLabel = label("  XBOX 360 RECOMP  •  v" + ReleaseUpdates.installed(this), 11, 0xBBFFFFFF, true);
-        brandBox.addView(verLabel);
-        topBar.addView(brandBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout tabStrip = new LinearLayout(this);
-        tabStrip.setOrientation(LinearLayout.HORIZONTAL);
-        tabStrip.setPadding(dp(4), dp(4), dp(4), dp(4));
-        GradientDrawable stripBg = new GradientDrawable();
-        stripBg.setColor(0x990D111A);
-        stripBg.setCornerRadius(dp(12));
-        stripBg.setStroke(dp(1), 0x28FFFFFF);
-        tabStrip.setBackground(stripBg);
-
-        String[] tabNames = {"ГЛАВНАЯ", "ГРАФИКА", "СИСТЕМА"};
-        navTabs = new Button[tabNames.length];
-        for (int i = 0; i < tabNames.length; i++) {
-            final int idx = i;
-            Button tab = new Button(this);
-            tab.setText(tabNames[i]);
-            tab.setAllCaps(false);
-            tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            tab.setTypeface(Typeface.DEFAULT_BOLD);
-            tab.setLetterSpacing(.08f);
-            tab.setPadding(dp(16), dp(6), dp(16), dp(6));
-            tab.setMinHeight(0);
-            tab.setMinimumHeight(0);
-            tab.setStateListAnimator(null);
-            tab.setOnClickListener(v -> switchTab(idx));
-            navTabs[i] = tab;
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
-            if (i > 0) tp.leftMargin = dp(4);
-            tabStrip.addView(tab, tp);
-        }
-        topBar.addView(tabStrip);
-
-        // ---- Tab Host ----
-        FrameLayout tabHost = new FrameLayout(this);
-        root.addView(tabHost, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        // 1) HOME TAB
-        LinearLayout columns = new LinearLayout(this);
-        columns.setOrientation(LinearLayout.HORIZONTAL);
-        columns.setGravity(Gravity.CENTER_VERTICAL);
-        tabHome = columns;
-        tabHost.addView(tabHome, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
-        columns.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.95f));
-
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.banner);
-        logo.setAdjustViewBounds(true);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        left.addView(logo, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(138)));
-
-        TextView subtitle = label("FORMULA 1 • 2012 SEASON • EGO 2.0 • ARM64", 11, 0xAAFFFFFF, true);
-        subtitle.setGravity(Gravity.CENTER);
-        subtitle.setPadding(0, dp(8), 0, dp(12));
-        left.addView(subtitle, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout chipsCard = card();
-        chipsCard.setPadding(dp(14), dp(10), dp(14), dp(10));
-        driverChip = label("Драйвер Vulkan: Системный", 12, 0xEEFFFFFF, true);
-        chipsCard.addView(driverChip);
-        TextView deviceChip = label(Build.MANUFACTURER.toUpperCase() + " " + Build.MODEL
-                + "  •  Android " + Build.VERSION.RELEASE, 11, 0x99FFFFFF, false);
-        deviceChip.setPadding(0, dp(4), 0, 0);
-        chipsCard.addView(deviceChip);
-        left.addView(chipsCard, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        settingsButton = actionButton("НАСТРОЙКИ ГРАФИКИ И ДРАЙВЕРА", false);
-        settingsButton.setOnClickListener(view -> switchTab(1));
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
-        sbLp.topMargin = dp(10);
-        left.addView(settingsButton, sbLp);
-
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.VERTICAL);
-        right.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1.05f);
-        rightParams.leftMargin = dp(22);
-        columns.addView(right, rightParams);
-
-        LinearLayout card = card();
-        right.addView(card, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        card.addView(label("ДАННЫЕ ИГРЫ • TITLE ID 434D0847", 11, 0xFFFF5247, true));
-        importStatus = label("", 13, 0xEEFFFFFF, false);
-        importStatus.setPadding(0, dp(6), 0, dp(6));
-        card.addView(importStatus);
-        checksList = new LinearLayout(this);
-        checksList.setOrientation(LinearLayout.VERTICAL);
-        card.addView(checksList);
-
-        shaderPanel = new LinearLayout(this);
-        shaderPanel.setOrientation(LinearLayout.VERTICAL);
-        shaderPanel.setPadding(0, dp(8), 0, 0);
-        shaderPanel.setVisibility(View.GONE);
-        shaderText = label("", 13, 0xFFFFFFFF, false);
-        shaderPanel.addView(shaderText);
-        shaderProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        shaderProgress.setMax(1000);
-        shaderProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        shaderPanel.addView(shaderProgress, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(10)));
-        cancelDownload = actionButton("Отменить загрузку", false);
-        cancelDownload.setVisibility(View.GONE);
-        cancelDownload.setOnClickListener(view -> DownloadService.cancel(this));
-        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
-        cancelParams.topMargin = dp(8);
-        shaderPanel.addView(cancelDownload, cancelParams);
-        card.addView(shaderPanel);
-
-        launchGame = actionButton("ИГРАТЬ", true);
-        launchGame.setVisibility(View.GONE);
-        launchGame.setOnClickListener(view -> play());
-        LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(58));
-        playParams.topMargin = dp(12);
-        right.addView(launchGame, playParams);
-
-        downloadGame = actionButton(
-                GameDownloader.hasResumableDownload(sharedGameRoot())
-                        ? "ПРОДОЛЖИТЬ ЗАГРУЗКУ (GOOGLE DRIVE)"
-                        : "СКАЧАТЬ ИГРУ (GOOGLE DRIVE)",
-                true);
-        downloadGame.setOnClickListener(view -> promptOrStartDownload());
-        LinearLayout.LayoutParams dlParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
-        dlParams.topMargin = dp(12);
-        right.addView(downloadGame, dlParams);
-
-        LinearLayout fileButtonsRow = new LinearLayout(this);
-        fileButtonsRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams fbrLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        fbrLp.topMargin = dp(10);
-        right.addView(fileButtonsRow, fbrLp);
-
-        selectFolder = actionButton("Папка с игрой", false);
-        selectFolder.setOnClickListener(view -> selectGameFolder());
-        LinearLayout.LayoutParams folderParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        fileButtonsRow.addView(selectFolder, folderParams);
-
-        Button selectArchive = actionButton("Архив / ISO", false);
-        selectArchive.setOnClickListener(view -> selectLocalArchive());
-        LinearLayout.LayoutParams archiveParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        archiveParams.leftMargin = dp(10);
-        fileButtonsRow.addView(selectArchive, archiveParams);
-
-        // 2) GRAPHICS TAB
-        ScrollView graphicsScroll = new ScrollView(this);
-        optionsList = new LinearLayout(this);
-        optionsList.setOrientation(LinearLayout.VERTICAL);
-        optionsList.setPadding(0, dp(2), 0, dp(12));
-        graphicsScroll.addView(optionsList);
-        tabGraphics = graphicsScroll;
-        tabHost.addView(tabGraphics, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        // 3) SYSTEM TAB
-        ScrollView systemScroll = new ScrollView(this);
-        systemList = new LinearLayout(this);
-        systemList.setOrientation(LinearLayout.VERTICAL);
-        systemList.setPadding(0, dp(2), 0, dp(12));
-        systemScroll.addView(systemList);
-        tabSystem = systemScroll;
-        tabHost.addView(tabSystem, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        sendReport = actionButton("Логи и диагностика", false);
-        sendReport.setOnClickListener(view -> chooseReportDestination());
-        refreshOptions();
-        switchTab(0);
-        return screen;
-    }
-
-    private void switchTab(int index) {
-        activeTab = index;
-        if (tabHome != null) tabHome.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        if (tabGraphics != null) tabGraphics.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        if (tabSystem != null) tabSystem.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
-        if (navTabs != null) {
-            for (int i = 0; i < navTabs.length; i++) {
-                boolean active = (i == index);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(active ? ACCENT : 0x00000000);
-                bg.setCornerRadius(dp(9));
-                navTabs[i].setBackground(bg);
-                navTabs[i].setTextColor(active ? Color.WHITE : 0x99FFFFFF);
-            }
-        }
-    }
-
-    private void openSettingsDialog() {
-        switchTab(1);
-    }
+    // ---- Download & Archive --------------------------------------------------------------------------------
 
     private void promptOrStartDownload() {
         if (!hasStorageAccess()) {
@@ -436,27 +429,12 @@ public final class MainActivity extends Activity {
             return;
         }
         String saved = getPreferences(MODE_PRIVATE).getString("last_download_url", "");
-        android.widget.EditText input = new android.widget.EditText(this);
-        input.setHint("https://drive.google.com/file/d/... или прямая ссылка (.zip)");
-        input.setText(saved);
-        input.setTextColor(Color.WHITE);
-        input.setHintTextColor(0x88FFFFFF);
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Скачать файлы F1 2012")
-                .setMessage("Вставь ссылку на Google Диск или прямой ZIP-архив с игрой (должен содержать default.xex):")
-                .setView(input)
-                .setPositiveButton("Скачать", (d, w) -> {
-                    String url = input.getText().toString().trim();
-                    if (!url.isEmpty()) {
-                        getPreferences(MODE_PRIVATE).edit().putString("last_download_url", url).apply();
-                        startDownload(url);
-                    }
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
+        if (webView != null && pageLoaded) {
+            webView.evaluateJavascript("if(window.openDownloadModal)window.openDownloadModal(" + JSONObject.quote(saved) + ");", null);
+        }
     }
 
-    private void selectLocalArchive() {
+    private void selectLocalArchiveInternal() {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .setType("*/*")
                 .addCategory(Intent.CATEGORY_OPENABLE);
@@ -464,26 +442,27 @@ public final class MainActivity extends Activity {
     }
 
     private void startLocalArchiveInstall(Uri uri) {
-        downloadGame.setEnabled(false);
-        selectFolder.setEnabled(false);
-        launchGame.setVisibility(View.GONE);
-        shaderPanel.setVisibility(View.VISIBLE);
-        shaderProgress.setProgress(0);
-        shaderText.setText("Подготовка к распаковке...");
+        uiBusy = true;
+        uiDownloading = true;
+        uiCanCancelDownload = false;
+        uiProgressPercent = 0;
+        uiProgressText = "Подготовка к распаковке...";
+        pushStateToWeb();
         importer.execute(() -> GameDownloader.installFromUri(this, uri, sharedGameRoot(), new GameDownloader.Listener() {
             @Override
             public void onProgress(String statusText, int percent) {
                 mainHandler.post(() -> {
-                    shaderText.setText(statusText);
-                    shaderProgress.setProgress(Math.max(0, Math.min(1000, percent * 10)));
+                    uiProgressText = statusText;
+                    uiProgressPercent = Math.max(0, Math.min(100, percent));
+                    pushStateToWeb();
                 });
             }
 
             @Override
             public void onSuccess() {
                 mainHandler.post(() -> {
-                    shaderPanel.setVisibility(View.GONE);
-                    downloadGame.setEnabled(true);
+                    uiBusy = false;
+                    uiDownloading = false;
                     showSharedGameFolder("Игра успешно распакована!");
                 });
             }
@@ -491,9 +470,9 @@ public final class MainActivity extends Activity {
             @Override
             public void onError(String message) {
                 mainHandler.post(() -> {
-                    shaderPanel.setVisibility(View.GONE);
-                    downloadGame.setEnabled(true);
-                    selectFolder.setEnabled(true);
+                    uiBusy = false;
+                    uiDownloading = false;
+                    pushStateToWeb();
                     reportError("Ошибка распаковки: " + message);
                 });
             }
@@ -511,40 +490,36 @@ public final class MainActivity extends Activity {
     }
 
     private void launchDownloadService(String url) {
-        downloadGame.setEnabled(false);
-        selectFolder.setEnabled(false);
-        launchGame.setVisibility(View.GONE);
-        shaderPanel.setVisibility(View.VISIBLE);
-        cancelDownload.setVisibility(View.VISIBLE);
-        shaderProgress.setProgress(0);
-        shaderText.setText("Подготовка к скачиванию...");
+        uiBusy = true;
+        uiDownloading = true;
+        uiCanCancelDownload = true;
+        uiProgressPercent = 0;
+        uiProgressText = "Подготовка к скачиванию...";
+        pushStateToWeb();
         attachDownloadService();
         DownloadService.start(this, url, sharedGameRoot());
     }
 
     private void attachDownloadService() {
-        if (downloadGame == null) return;
         if (DownloadService.isRunning()) {
-            downloadGame.setEnabled(false);
-            selectFolder.setEnabled(false);
-            launchGame.setVisibility(View.GONE);
-            shaderPanel.setVisibility(View.VISIBLE);
-            cancelDownload.setVisibility(View.VISIBLE);
-            shaderText.setText(DownloadService.getLastStatus());
-            shaderProgress.setProgress(Math.max(0, Math.min(1000, DownloadService.getLastPercent() * 10)));
+            uiBusy = true;
+            uiDownloading = true;
+            uiCanCancelDownload = true;
+            uiProgressText = DownloadService.getLastStatus();
+            uiProgressPercent = Math.max(0, Math.min(100, DownloadService.getLastPercent()));
+            pushStateToWeb();
         }
         DownloadService.setListener(new DownloadService.Listener() {
             @Override
             public void onProgress(String statusText, int percent) {
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    downloadGame.setEnabled(false);
-                    selectFolder.setEnabled(false);
-                    launchGame.setVisibility(View.GONE);
-                    shaderPanel.setVisibility(View.VISIBLE);
-                    cancelDownload.setVisibility(View.VISIBLE);
-                    shaderText.setText(statusText);
-                    shaderProgress.setProgress(Math.max(0, Math.min(1000, percent * 10)));
+                    uiBusy = true;
+                    uiDownloading = true;
+                    uiCanCancelDownload = true;
+                    uiProgressText = statusText;
+                    uiProgressPercent = Math.max(0, Math.min(100, percent));
+                    pushStateToWeb();
                 });
             }
 
@@ -552,10 +527,9 @@ public final class MainActivity extends Activity {
             public void onSuccess() {
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    shaderPanel.setVisibility(View.GONE);
-                    cancelDownload.setVisibility(View.GONE);
-                    downloadGame.setEnabled(true);
-                    downloadGame.setText("СКАЧАТЬ ИГРУ (GOOGLE DRIVE)");
+                    uiBusy = false;
+                    uiDownloading = false;
+                    uiCanCancelDownload = false;
                     showSharedGameFolder("Файлы игры успешно скачаны!");
                 });
             }
@@ -564,13 +538,10 @@ public final class MainActivity extends Activity {
             public void onError(String message) {
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    shaderPanel.setVisibility(View.GONE);
-                    cancelDownload.setVisibility(View.GONE);
-                    downloadGame.setEnabled(true);
-                    downloadGame.setText(GameDownloader.hasResumableDownload(sharedGameRoot())
-                            ? "ПРОДОЛЖИТЬ ЗАГРУЗКУ (GOOGLE DRIVE)"
-                            : "СКАЧАТЬ ИГРУ (GOOGLE DRIVE)");
-                    selectFolder.setEnabled(true);
+                    uiBusy = false;
+                    uiDownloading = false;
+                    uiCanCancelDownload = false;
+                    pushStateToWeb();
                     reportError("Ошибка загрузки: " + message);
                 });
             }
@@ -579,18 +550,16 @@ public final class MainActivity extends Activity {
             public void onCancelled() {
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    shaderPanel.setVisibility(View.GONE);
-                    cancelDownload.setVisibility(View.GONE);
-                    downloadGame.setEnabled(true);
-                    downloadGame.setText("СКАЧАТЬ ИГРУ (GOOGLE DRIVE)");
-                    selectFolder.setEnabled(true);
+                    uiBusy = false;
+                    uiDownloading = false;
+                    uiCanCancelDownload = false;
                     setImportStatus("Загрузка отменена.");
                 });
             }
         });
     }
 
-    // ---- Shader library ------------------------------------------------------------------------------------
+    // ---- Play ----------------------------------------------------------------------------------------------
 
     private void play() {
         if (launcherSaves != null && launcherSaves.blocked()) return;
@@ -602,7 +571,8 @@ public final class MainActivity extends Activity {
     }
 
     private void playChecked() {
-        launchGame.setEnabled(false);
+        uiBusy = true;
+        pushStateToWeb();
         Diagnostics.recordLaunch(this);
         importer.execute(() -> {
             GameEdition edition = GameEdition.of(this, sharedGameRoot());
@@ -610,7 +580,8 @@ public final class MainActivity extends Activity {
                     && !GameOptions.usesGles(this) ? Diagnostics.incompatibility(this) : null;
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                launchGame.setEnabled(true);
+                uiBusy = false;
+                pushStateToWeb();
                 if (edition == null || !edition.supported() || !GameActivity.canLoad(edition)) {
                     String reason = edition == null ? "Не удалось прочитать default.xex. Проверьте файлы игры."
                             : !edition.supported() ? "Ваш файл относится к изданию " + edition.describe()
@@ -635,18 +606,10 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Попробовать другой рендерер")
-                .setMessage(problem + "\n\nМожно использовать нативный рендерер на OpenGL ES (экспериментально, для GPU "
-                        + "без совместимого Vulkan) или режим совместимости на Vulkan. Возможны графические ошибки "
-                        + "или снижение скорости.")
-                .setPositiveButton("Использовать OpenGL ES", (dialog, which) -> {
-                    GameOptions.set(this, GameOptions.RENDERER, "nativo");
-                    GameOptions.set(this, GameOptions.API, "gles");
-                    refreshOptions();
-                    playCompatibleGame();
-                })
-                .setNeutralButton("Совместимость Vulkan", (dialog, which) -> {
+                .setMessage(problem + "\n\nМожно использовать нативный рендерер на OpenGL ES или режим совместимости Vulkan.")
+                .setPositiveButton("Совместимость Vulkan", (dialog, which) -> {
                     GameOptions.set(this, GameOptions.RENDERER, "xenos");
-                    refreshOptions();
+                    pushStateToWeb();
                     playCompatibleGame();
                 })
                 .setNegativeButton("Назад", null).show();
@@ -657,7 +620,6 @@ public final class MainActivity extends Activity {
         startGame();
     }
 
-    /** Starts the game; with LAN play, first the host server and the server's IP (a name is resolved here). */
     private void startGame() {
         if (LanSettings.MODE_OFF.equals(LanSettings.mode(this))) {
             startActivity(new Intent(this, GameActivity.class));
@@ -667,17 +629,19 @@ public final class MainActivity extends Activity {
         if (host) {
             LanServerService.start(this);
         }
-        launchGame.setEnabled(false);
+        uiBusy = true;
+        pushStateToWeb();
         importer.execute(() -> {
             String server = LanSettings.effectiveServer(this);
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                launchGame.setEnabled(true);
+                uiBusy = false;
+                pushStateToWeb();
                 if (server == null) {
                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                             .setTitle("Локальная сеть (LAN)")
                             .setMessage(host
-                                    ? "Телефон не подключён к Wi-Fi и не раздаёт точку доступа: никто не сможет подключиться."
+                                    ? "Телефон не подключён к Wi-Fi и не раздаёт точку доступа."
                                     : "Сервер " + LanSettings.server(this) + " не найден.")
                             .setPositiveButton("Играть без LAN", (d, w) ->
                                     startActivity(new Intent(this, GameActivity.class)))
@@ -689,7 +653,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    // ---- Tester reports ------------------------------------------------------------------------------------
+    // ---- Diagnostics & Reports -----------------------------------------------------------------------------
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
@@ -701,38 +665,29 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(state);
     }
 
-    private void chooseReportDestination() {
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Логи и диагностика")
-                .setMessage("Отчёт включает модель телефона, Android, GPU, настройки и логи падения.")
-                .setPositiveButton("Сохранить ZIP", (dialog, which) -> prepareReport(2))
-                .setNeutralButton("GitHub", (dialog, which) -> prepareReport(1))
-                .setNegativeButton("Отмена", null).show();
-    }
-
     private void reportError(String message) {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Диагностика").setMessage(message).setPositiveButton("ОК", null).show();
     }
 
     private void prepareReport(int destination) {
-        sendReport.setEnabled(false);
-        sendReport.setText("Сбор логов…");
+        uiBusy = true;
+        setImportStatus("Сбор логов и телеметрии CPU/GPU…");
         importer.execute(() -> {
             try {
                 File report = Diagnostics.createReport(this);
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    sendReport.setEnabled(true);
-                    sendReport.setText("Логи и диагностика");
+                    uiBusy = false;
+                    setImportStatus("Отчёт собран.");
                     if (destination == 0) shareReportByEmail(report);
                     else saveReport(report, destination == 1);
                 });
             } catch (Exception error) {
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    sendReport.setEnabled(true);
-                    sendReport.setText("Логи и диагностика");
+                    uiBusy = false;
+                    pushStateToWeb();
                     reportError("Не удалось собрать отчёт: " + error.getMessage());
                 });
             }
@@ -745,12 +700,15 @@ public final class MainActivity extends Activity {
         email.setType("application/zip");
         email.putExtra(Intent.EXTRA_EMAIL, new String[]{Diagnostics.EMAIL});
         email.putExtra(Intent.EXTRA_SUBJECT, "F1 2012 Android: " + Build.MODEL + " — диагностика");
-        email.putExtra(Intent.EXTRA_TEXT, Diagnostics.summary(this) + "\nЧто произошло:\n\nШаги для воспроизведения:\n\nИздание игры:\n\nПрикрепляю отчёт диагностики.");
+        email.putExtra(Intent.EXTRA_TEXT, Diagnostics.summary(this));
         email.putExtra(Intent.EXTRA_STREAM, uri);
         email.setClipData(ClipData.newUri(getContentResolver(), "Диагностика F1 2012", uri));
         email.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try { startActivity(Intent.createChooser(email, "Отправить на " + Diagnostics.EMAIL)); }
-        catch (ActivityNotFoundException error) { saveReport(report, false); }
+        try {
+            startActivity(Intent.createChooser(email, "Отправить на " + Diagnostics.EMAIL));
+        } catch (ActivityNotFoundException error) {
+            saveReport(report, false);
+        }
     }
 
     private void saveReport(File report, boolean github) {
@@ -770,10 +728,11 @@ public final class MainActivity extends Activity {
         save.addCategory(Intent.CATEGORY_OPENABLE);
         save.setType("application/zip");
         save.putExtra(Intent.EXTRA_TITLE, pendingReport.getName());
-        try { startActivityForResult(save, REQUEST_SAVE_REPORT); }
-        catch (ActivityNotFoundException error) {
+        try {
+            startActivityForResult(save, REQUEST_SAVE_REPORT);
+        } catch (ActivityNotFoundException error) {
             pendingReport = null;
-            reportError("Нет приложения для сохранения файлов. Попробуйте отправить по почте.");
+            reportError("Нет приложения для сохранения файлов.");
         }
     }
 
@@ -790,270 +749,47 @@ public final class MainActivity extends Activity {
                  java.io.OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
                 if (output == null) throw new IOException("Не удалось открыть файл назначения.");
                 byte[] buffer = new byte[16384];
-                for (int count; (count = input.read(buffer)) != -1;) output.write(buffer, 0, count);
+                for (int count; (count = input.read(buffer)) != -1; ) output.write(buffer, 0, count);
             } catch (Exception error) {
                 mainHandler.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) reportError("Не удалось сохранить ZIP: " + error.getMessage());
+                    if (!isFinishing() && !isDestroyed())
+                        reportError("Не удалось сохранить ZIP: " + error.getMessage());
                 });
                 return;
             }
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (github) {
-                    String body = "### Что произошло\n\n### Шаги для воспроизведения\n\n### Издание игры\n\n### Устройство\n"
-                            + Diagnostics.summary(this) + "\n### Диагностика\nПрикрепите сюда файл **" + report.getName() + "**, который вы только что сохранили.\n";
+                    String body = "### Что произошло\n\n### Шаги для воспроизведения\n\n### Устройство\n"
+                            + Diagnostics.summary(this) + "\n### Диагностика\nПрикрепите файл **" + report.getName() + "**.\n";
                     Uri issue = Uri.parse(Diagnostics.ISSUES).buildUpon()
                             .appendQueryParameter("title", "[Android] " + Build.MODEL + ": ")
                             .appendQueryParameter("body", body).build();
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, issue)); }
-                    catch (ActivityNotFoundException error) { reportError("ZIP сохранён. Откройте " + Diagnostics.ISSUES + " и прикрепите его к issue."); }
-                } else reportError("ZIP сохранён. Его можно прикрепить к issue или отправить на " + Diagnostics.EMAIL + ".");
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, issue));
+                    } catch (ActivityNotFoundException error) {
+                        reportError("ZIP сохранён. Откройте " + Diagnostics.ISSUES);
+                    }
+                } else {
+                    reportError("ZIP сохранён: " + report.getName());
+                }
             });
         });
     }
 
-    /**
-     * Builds nfsmw_shaders.nfsp from the game files (a minute or two, only once), or with gles
-     * nfsmw_shaders_gles.nfsp from it.
-     */
-    private void buildShaders(boolean thenPlay, boolean gles) {
-        if (shaderBuilder != null) {
-            return;
-        }
-        launchGame.setEnabled(false);
-        launchGame.setAlpha(.5f);
-        selectFolder.setEnabled(false);
-        shaderPanel.setVisibility(View.VISIBLE);
-        shaderProgress.setProgress(0);
-        shaderText.setText(gles ? "Генерация шейдеров OpenGL ES (только при первом запуске)…"
-                : "Генерация шейдеров нативного рендерера (только при первом запуске)…");
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        shaderBuilder = new ShaderBuilder(this, sharedGameRoot(), gles, new ShaderBuilder.Listener() {
-            @Override
-            public void onProgress(float fraction, String text) {
-                shaderProgress.setProgress(Math.round(fraction * 1000));
-                shaderText.setText(text);
-            }
-
-            @Override
-            public void onDone(File library) {
-                shadersFinished();
-                shaderPanel.setVisibility(View.GONE);
-                showChecks(sharedGameRoot());
-                if (thenPlay) {
-                    playCompatibleGame();  // the next library, if one is missing, or the game
-                }
-            }
-
-            @Override
-            public void onError(String message) {
-                shadersFinished();
-                shaderText.setText("Не удалось сгенерировать шейдеры: " + message);
-                shaderProgress.setProgress(0);
-            }
-        });
-        shaderBuilder.start();
-    }
-
-    private void shadersFinished() {
-        shaderBuilder = null;
-        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        launchGame.setEnabled(true);
-        launchGame.setAlpha(1f);
-        selectFolder.setEnabled(true);
-    }
-
-    private void refreshOptions() {
-        GpuDrivers.Driver driver = GpuDrivers.selected(this);
-        String driverName = driver == null ? "Системный" : driver.name;
-        if (driverChip != null) {
-            driverChip.setText("Драйвер Vulkan: " + driverName);
-        }
-
-        optionsList.removeAllViews();
-        optionsList.addView(label("ГРАФИКА И ДРАЙВЕР VULKAN", 11, 0xFFFF5247, true));
-        optionsList.addView(optionRow("Профиль графики", profileLabel(), this::chooseProfile));
-        optionsList.addView(optionRow("Драйвер Vulkan", driverName, this::chooseDriver));
-        optionsList.addView(optionRow("Тест драйвера", "Проверить GPU и функции Vulkan", () -> probeDriver(false)));
-        SharedPreferences controls = getSharedPreferences("nfsmw_controls", MODE_PRIVATE);
-        boolean stretch = controls.getBoolean("stretch", true);
-        optionsList.addView(optionRow("Формат экрана",
-                stretch ? "На весь экран" : "Оригинал 16:9", () -> {
-                    controls.edit().putBoolean("stretch", !stretch).apply();
-                    refreshOptions();
-                }));
-        for (GameOptions.Option option : GameOptions.ALL) {
-            String value = GameOptions.get(this, option.key);
-            optionsList.addView(optionRow(option.title, option.label(value), () -> chooseOption(option)));
-        }
-
-        if (systemList != null) {
-            systemList.removeAllViews();
-            systemList.addView(label("СОХРАНЕНИЯ И ДИАГНОСТИКА", 11, 0xFFFF5247, true));
-            systemList.addView(optionRow("Сохранения", "Экспорт, импорт и резервная копия", () -> launcherSaves.menu()));
-            systemList.addView(optionRow("Логи и диагностика", "Собрать ZIP с логами и настройками", this::chooseReportDestination));
-            systemList.addView(optionRow("Обновления",
-                    checkingUpdates ? "Проверка GitHub…" : "Версия " + ReleaseUpdates.installed(this),
-                    () -> checkUpdates(true)));
-            systemList.addView(optionRow("Сбросить настройки графики", "Вернуть рекомендованные значения", () -> {
-                GameOptions.prefs(this).edit().clear().apply();
-                refreshOptions();
-                setImportStatus("Настройки графики сброшены на рекомендованные.");
-            }));
-        }
-    }
-
-    // ---- LAN multiplayer -----------------------------------------------------------------------------------
-
-    private void chooseLanMode() {
-        String[] modes = {LanSettings.MODE_OFF, LanSettings.MODE_JOIN, LanSettings.MODE_HOST};
-        String[] labels = {"Выкл", "Подключиться к серверу (ПК или другой телефон)",
-                "Хост: этот телефон работает как сервер"};
-        int checked = java.util.Arrays.asList(modes).indexOf(LanSettings.mode(this));
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Локальная сеть (LAN)")
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    dialog.dismiss();
-                    String mode = modes[which];
-                    LanSettings.mode(this, mode);
-                    if (LanSettings.MODE_HOST.equals(mode)) {
-                        // The server's notification (its IP, the players and the stop button).
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 47);
-                        }
-                        LanServerService.start(this);
-                    } else {
-                        LanServerService.stop(this);
-                    }
-                    refreshOptions();
-                    if (LanSettings.MODE_JOIN.equals(mode) && LanSettings.server(this).isEmpty()) {
-                        chooseLanServer();
-                    } else if (!LanSettings.MODE_OFF.equals(mode)) {
-                        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                                .setTitle("Как играть по LAN")
-                                .setMessage("Все устройства должны быть в одной Wi-Fi сети (или точке доступа хоста), у каждого "
-                                        + "свой gamertag. В игре: Xbox Live → Быстрая игра. Один создаёт лобби, "
-                                        + "остальные подключаются.")
-                                .setPositiveButton("Понятно", null).show();
-                    }
-                })
-                .setNegativeButton("Отмена", null).show();
-    }
-
-    private void editGamertag() {
-        android.widget.EditText input = new android.widget.EditText(this);
-        input.setSingleLine(true);
-        input.setText(LanSettings.gamertag(this));
-        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(15)});
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Gamertag")
-                .setMessage("До 15 латинских букв, цифр и пробелов, начиная с буквы. Сохранения не изменятся.")
-                .setView(input)
-                .setPositiveButton("Сохранить", (dialog, which) -> {
-                    String value = input.getText().toString().trim();
-                    if (!LanSettings.validGamertag(value)) {
-                        reportError("Неверный gamertag: до 15 латинских букв, цифр и пробелов, начиная с буквы.");
-                        return;
-                    }
-                    LanSettings.gamertag(this, value);
-                    refreshOptions();
-                })
-                .setNegativeButton("Отмена", null).show();
-    }
-
-    private void chooseLanServer() {
-        android.widget.EditText input = new android.widget.EditText(this);
-        input.setSingleLine(true);
-        input.setHint("192.168.1.20");
-        input.setText(LanSettings.server(this));
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("LAN-сервер")
-                .setMessage("IP-адрес ПК или телефона-хоста.")
-                .setView(input)
-                .setPositiveButton("Сохранить", (dialog, which) -> {
-                    String value = input.getText().toString().trim();
-                    if (!LanSettings.validAddress(value)) {
-                        reportError("Некорректный адрес.");
-                        return;
-                    }
-                    LanSettings.server(this, value);
-                    refreshOptions();
-                })
-                .setNeutralButton("Найти в сети", (dialog, which) -> searchLanServers())
-                .setNegativeButton("Отмена", null).show();
-    }
-
-    private void searchLanServers() {
-        AlertDialog searching = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setMessage("Поиск серверов в локальной сети…").setCancelable(false).show();
-        importer.execute(() -> {
-            java.util.List<BuscadorServidores.Encontrado> found = BuscadorServidores.buscar();
-            mainHandler.post(() -> {
-                searching.dismiss();
-                if (isFinishing() || isDestroyed()) return;
-                if (found == null) {
-                    reportError("Телефон не подключён к локальной сети.");
-                    return;
-                }
-                if (found.isEmpty()) {
-                    reportError("Серверы не найдены. Введите IP хоста вручную.");
-                    return;
-                }
-                String[] items = new String[found.size()];
-                for (int i = 0; i < items.length; i++) {
-                    BuscadorServidores.Encontrado e = found.get(i);
-                    items[i] = (e.nombre.isEmpty() ? e.ip : e.nombre + " · " + e.ip) + " · " + e.jugadores + " игр.";
-                }
-                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Найденные серверы")
-                        .setItems(items, (dialog, which) -> {
-                            LanSettings.server(this, found.get(which).ip);
-                            refreshOptions();
-                        })
-                        .setNegativeButton("Отмена", null).show();
-            });
-        });
-    }
-
-    private void chooseDriver() {
-        java.util.List<GpuDrivers.Driver> drivers = GpuDrivers.list(this);
-        String[] names = new String[drivers.size() + 1];
-        names[0] = "Системный драйвер";
-        int selected = 0;
-        for (int i = 0; i < drivers.size(); ++i) {
-            names[i + 1] = drivers.get(i).name;
-            if (drivers.get(i).id.equals(GpuDrivers.selectedId(this))) selected = i + 1;
-        }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Драйвер Vulkan")
-                .setSingleChoiceItems(names, selected, (dialog, which) -> {
-                    GpuDrivers.select(this, which == 0 ? "" : drivers.get(which - 1).id);
-                    refreshOptions(); dialog.dismiss();
-                })
-                .setPositiveButton("Импорт ZIP", (dialog, which) -> {
-                    Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                            .addCategory(Intent.CATEGORY_OPENABLE);
-                    startActivityForResult(picker, REQUEST_DRIVER_ZIP);
-                })
-                .setNeutralButton("Удалить выбранный", (dialog, which) -> {
-                    GpuDrivers.Driver driver = GpuDrivers.selected(this);
-                    if (driver == null) return;
-                    try { GpuDrivers.remove(this, driver); refreshOptions(); }
-                    catch (IOException error) { reportError(error.getMessage()); }
-                })
-                .setNegativeButton("Назад", null).show();
-    }
+    // ---- Driver & Presets ----------------------------------------------------------------------------------
 
     private void probeDriver(boolean playAfter) {
         playAfterProbe = playAfter;
-        launchGame.setEnabled(false);
+        uiBusy = true;
+        pushStateToWeb();
         startActivityForResult(new Intent(this, GpuProbeActivity.class), REQUEST_DRIVER_PROBE);
     }
 
     private void showDriverReport(String report) {
         try {
             Diagnostics.acceptGpu(this, report);
-            org.json.JSONObject gpu = new org.json.JSONObject(report);
+            JSONObject gpu = new JSONObject(report);
             boolean failed = gpu.optBoolean("driverLoadFailed") || gpu.has("probeError");
             String text = "GPU: " + gpu.optString("gpu", "недоступно")
                     + "\nVulkan: " + gpu.optString("vulkan", "недоступно")
@@ -1061,21 +797,32 @@ public final class MainActivity extends Activity {
                     + "\n" + (gpu.optBoolean("compatible") ? "Функции нативного рендерера поддерживаются."
                             : "Недостающие функции: " + gpu.optJSONArray("missing"));
             if (failed) text = "Не удалось проверить драйвер. " + gpu.optString("probeError", "Ошибка загрузки Vulkan.");
-            if (playAfterProbe && !failed) { playAfterProbe = false; playChecked(); return; }
+            if (playAfterProbe && !failed) {
+                playAfterProbe = false;
+                playChecked();
+                return;
+            }
             playAfterProbe = false;
+            pushStateToWeb();
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("Тест драйвера Vulkan").setMessage(text)
                     .setPositiveButton("ОК", null)
                     .setNeutralButton("Системный", (dialog, which) -> {
-                        GpuDrivers.select(this, ""); refreshOptions();
+                        GpuDrivers.select(this, "");
+                        pushStateToWeb();
                     }).show();
-        } catch (Exception error) { playAfterProbe = false; reportError("Некорректные данные диагностики: " + error.getMessage()); }
+        } catch (Exception error) {
+            playAfterProbe = false;
+            reportError("Некорректные данные диагностики: " + error.getMessage());
+        }
     }
 
-    private java.util.Map<String,String> profileValues(String prefix) {
-        java.util.Map<String,String> values = new java.util.LinkedHashMap<>();
-        for (String key : GraphicsPresets.KEYS) values.put(key, prefix.isEmpty() ? GameOptions.get(this, key)
-                : GameOptions.prefs(this).getString(prefix + key, ""));
+    private java.util.Map<String, String> profileValues(String prefix) {
+        java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
+        for (String key : GraphicsPresets.KEYS) {
+            values.put(key, prefix.isEmpty() ? GameOptions.get(this, key)
+                    : GameOptions.prefs(this).getString(prefix + key, ""));
+        }
         return values;
     }
 
@@ -1084,147 +831,36 @@ public final class MainActivity extends Activity {
         return profileValues("").equals(profileValues("preset_applied_")) ? prefs.getString("preset_name", "Свой") : "Свой";
     }
 
-    private void chooseProfile() {
-        boolean saved = GameOptions.prefs(this).getBoolean("preset_has_backup", false);
-        String[] names = saved ? new String[]{"Батарея", "Сбалансированный", "Производительность", "Качество", "Мои сохранённые настройки"}
-                : GraphicsPresets.NAMES;
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Профиль графики")
-                .setItems(names, (dialog, which) -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle(names[which]).setMessage(which == 4 ? "Будут восстановлены ваши сохранённые настройки графики."
-                                : "Будут изменены параметры рендера, VSync и пропуска кадров. Ваши текущие настройки сохранятся для отката.")
-                        .setPositiveButton("Применить при следующем запуске", (confirm, button) -> applyProfile(which))
-                        .setNegativeButton("Отмена", null).show())
-                .setNegativeButton("Закрыть", null).show();
-    }
-
     private void applyProfile(int profile) {
         SharedPreferences prefs = GameOptions.prefs(this);
-        java.util.Map<String,String> next = profile == 4 ? profileValues("preset_backup_") : GraphicsPresets.values(profile);
-        // Validate against the launcher's actual options before changing any preference.
-        for (java.util.Map.Entry<String,String> entry : next.entrySet()) {
+        java.util.Map<String, String> next = profile == 4 ? profileValues("preset_backup_") : GraphicsPresets.values(profile);
+        for (java.util.Map.Entry<String, String> entry : next.entrySet()) {
             if (!java.util.Arrays.asList(GameOptions.find(entry.getKey()).values).contains(entry.getValue())) {
-                reportError("Сохранённые настройки не подходят к этой версии."); return;
+                reportError("Сохранённые настройки не подходят к этой версии.");
+                return;
             }
         }
         SharedPreferences.Editor edit = prefs.edit();
         if (profile != 4) {
-            java.util.Map<String,String> previous = prefs.getBoolean("preset_has_backup", false) ? profileValues("preset_backup_") : null;
-            java.util.Map<String,String> backup = GraphicsPresets.preserve(profileValues(""), profileValues("preset_applied_"), previous);
-            for (java.util.Map.Entry<String,String> entry : backup.entrySet()) edit.putString("preset_backup_" + entry.getKey(), entry.getValue());
+            java.util.Map<String, String> previous = prefs.getBoolean("preset_has_backup", false) ? profileValues("preset_backup_") : null;
+            java.util.Map<String, String> backup = GraphicsPresets.preserve(profileValues(""), profileValues("preset_applied_"), previous);
+            for (java.util.Map.Entry<String, String> entry : backup.entrySet())
+                edit.putString("preset_backup_" + entry.getKey(), entry.getValue());
             edit.putBoolean("preset_has_backup", true).putString("preset_name", GraphicsPresets.NAMES[profile]);
-        } else edit.putString("preset_name", "Свой");
-        for (java.util.Map.Entry<String,String> entry : next.entrySet()) {
+        } else {
+            edit.putString("preset_name", "Свой");
+        }
+        for (java.util.Map.Entry<String, String> entry : next.entrySet()) {
             edit.putString(entry.getKey(), entry.getValue());
             edit.putString("preset_applied_" + entry.getKey(), entry.getValue());
         }
         if (!edit.commit()) reportError("Не удалось сохранить настройки.");
-        refreshOptions();
+        pushStateToWeb();
     }
 
-    private void chooseOption(GameOptions.Option option) {
-        String current = GameOptions.get(this, option.key);
-        int checked = 0;
-        for (int i = 0; i < option.values.length; i++) {
-            if (option.values[i].equals(current)) checked = i;
-        }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(option.title)
-                .setSingleChoiceItems(option.labels, checked, (dialog, which) -> {
-                    GameOptions.set(this, option.key, option.values[which]);
-                    dialog.dismiss();
-                    refreshOptions();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
+    // ---- Storage & Folder Import ---------------------------------------------------------------------------
 
-    private View optionRow(String title, String value, Runnable onClick) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x14FFFFFF);
-        bg.setCornerRadius(dp(10));
-        row.setBackground(bg);
-        row.setClickable(true);
-        row.setOnClickListener(v -> onClick.run());
-        row.addView(label(title, 14, 0xFFFFFFFF, false),
-                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView current = label(value + "  ›", 13, ACCENT, true);
-        current.setGravity(Gravity.END);
-        row.addView(current);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        row.setLayoutParams(lp);
-        return row;
-    }
-
-    private void showChecks(File folder) {
-        checksList.removeAllViews();
-        addCheck("default.xex", new File(folder, "default.xex").isFile(), true);
-    }
-
-    private void addCheck(String name, boolean ok, boolean required) {
-        String mark = ok ? "✓  " : (required ? "✗  " : "!  ");
-        String warning = ok || required ? "" : " · создадутся при нажатии ИГРАТЬ";
-        TextView row = label(mark + name + warning, 13,
-                ok ? 0xFF7CD992 : (required ? 0xFFFF6B6B : 0xFFFFC857), false);
-        row.setPadding(0, dp(2), 0, dp(2));
-        checksList.addView(row);
-    }
-
-    private LinearLayout card() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(12), dp(16), dp(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xCC121A22);
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), 0x33FFFFFF);
-        card.setBackground(bg);
-        return card;
-    }
-
-    private Button actionButton(String text, boolean primary) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, primary ? 19 : 14);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setLetterSpacing(primary ? .10f : .02f);
-        GradientDrawable bg = primary
-                ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] {0xFFE10600, 0xFF9E0400})
-                : new GradientDrawable();
-        if (!primary) {
-            bg.setColor(0x20FFFFFF);
-            bg.setStroke(dp(1), 0x3DFFFFFF);
-        }
-        bg.setCornerRadius(dp(12));
-        b.setBackground(bg);
-        b.setStateListAnimator(null);
-        return b;
-    }
-
-    private TextView label(String text, int sp, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        if (bold) {
-            t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setLetterSpacing(.06f);
-        }
-        return t;
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private void selectGameFolder() {
+    private void selectGameFolderInternal() {
         if (!hasStorageAccess()) {
             prepareSharedGameFolder();
             return;
@@ -1243,7 +879,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (launcherSaves != null && launcherSaves.result(requestCode, resultCode, data)) return;
         if (requestCode == REQUEST_DRIVER_PROBE) {
-            launchGame.setEnabled(true);
+            uiBusy = false;
             showDriverReport(resultCode == RESULT_OK && data != null ? data.getStringExtra("gpu_report")
                     : "{\"probeError\":\"Проверка была закрыта или отменена. Вы можете вернуться к системному драйверу.\",\"driverLoadFailed\":true}");
             return;
@@ -1257,8 +893,9 @@ public final class MainActivity extends Activity {
                     GpuDrivers.Driver driver = GpuDrivers.importZip(this, zip);
                     mainHandler.post(() -> {
                         if (isFinishing() || isDestroyed()) return;
-                        GpuDrivers.select(this, driver.id); refreshOptions();
-                        setImportStatus("Драйвер импортирован: " + driver.name + ". Запустите «Тест драйвера» для проверки.");
+                        GpuDrivers.select(this, driver.id);
+                        setImportStatus("Драйвер импортирован: " + driver.name);
+                        pushStateToWeb();
                     });
                 } catch (Exception error) {
                     mainHandler.post(() -> reportError("Не удалось импортировать драйвер: " + error.getMessage()));
@@ -1280,8 +917,8 @@ public final class MainActivity extends Activity {
         if (requestCode == REQUEST_STORAGE_ACCESS || requestCode == REQUEST_LEGACY_STORAGE) {
             if (hasStorageAccess()) prepareSharedGameFolder();
             else {
-                selectFolder.setEnabled(true);
-                setImportStatus("Выдайте разрешение на доступ к хранилищу для использования Внутренняя память/" + GAME_FOLDER_NAME + ".");
+                uiBusy = false;
+                setImportStatus("Выдайте разрешение на доступ к хранилищу для " + GAME_FOLDER_NAME + ".");
             }
             return;
         }
@@ -1306,10 +943,7 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_LEGACY_STORAGE) {
             if (hasStorageAccess()) prepareSharedGameFolder();
-            else {
-                selectFolder.setEnabled(true);
-                setImportStatus("Выдайте разрешение на доступ к хранилищу для использования Внутренняя память/" + GAME_FOLDER_NAME + ".");
-            }
+            else setImportStatus("Выдайте разрешение на доступ к хранилищу.");
         } else if (requestCode == REQUEST_NOTIF_PERM) {
             if (pendingDownloadUrl != null) {
                 String url = pendingDownloadUrl;
@@ -1326,9 +960,7 @@ public final class MainActivity extends Activity {
 
     private void prepareSharedGameFolder() {
         if (!hasStorageAccess()) {
-            selectFolder.setEnabled(false);
-            launchGame.setVisibility(View.GONE);
-            setImportStatus("Для использования Внутренняя память/" + GAME_FOLDER_NAME + " разрешите доступ к файлам.");
+            setImportStatus("Для использования " + GAME_FOLDER_NAME + " разрешите доступ к файлам.");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Intent settings = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:" + getPackageName()));
@@ -1339,8 +971,7 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        selectFolder.setEnabled(false);
-        launchGame.setVisibility(View.GONE);
+        uiBusy = true;
         setImportStatus("Проверка файлов игры во внутренней памяти...");
         importer.execute(() -> {
             File gameRoot = sharedGameRoot();
@@ -1351,12 +982,14 @@ public final class MainActivity extends Activity {
             try {
                 if (isValidGameFolder(gameRoot)) {
                     if (oldPrivateRoot.exists()) deleteRecursively(oldPrivateRoot);
-                    mainHandler.post(() -> showSharedGameFolder(null));
+                    mainHandler.post(() -> {
+                        uiBusy = false;
+                        showSharedGameFolder(null);
+                    });
                     return;
                 }
-
                 if (isValidGameFolder(oldPrivateRoot)) {
-                    mainHandler.post(() -> setImportStatus("Перемещение игры в Внутренняя память/" + GAME_FOLDER_NAME + "..."));
+                    mainHandler.post(() -> setImportStatus("Перемещение игры в " + GAME_FOLDER_NAME + "..."));
                     deleteRecursively(staging);
                     deleteRecursively(previous);
                     copyDirectory(oldPrivateRoot, staging, staging.getCanonicalFile(), new long[]{0});
@@ -1364,19 +997,24 @@ public final class MainActivity extends Activity {
                     installStagedGame(staging, gameRoot, previous);
                     deleteRecursively(oldPrivateRoot);
                     deleteRecursively(previous);
-                    mainHandler.post(() -> showSharedGameFolder("Игра перенесена из внутреннего хранилища."));
+                    mainHandler.post(() -> {
+                        uiBusy = false;
+                        showSharedGameFolder("Игра перенесена из внутреннего хранилища.");
+                    });
                     return;
                 }
-
                 if (!gameRoot.mkdirs() && !gameRoot.isDirectory()) {
                     throw new IOException("Не удалось создать " + gameRoot.getAbsolutePath());
                 }
-                mainHandler.post(() -> showSharedGameFolder(null));
+                mainHandler.post(() -> {
+                    uiBusy = false;
+                    showSharedGameFolder(null);
+                });
             } catch (Exception error) {
                 try { deleteRecursively(staging); } catch (IOException ignored) {}
                 mainHandler.post(() -> {
+                    uiBusy = false;
                     setImportStatus("Не удалось подготовить папку игры: " + error.getMessage());
-                    selectFolder.setEnabled(true);
                 });
             }
         });
@@ -1409,9 +1047,8 @@ public final class MainActivity extends Activity {
     }
 
     private void importGameFolder(Uri tree) {
-        selectFolder.setEnabled(false);
-        launchGame.setVisibility(View.GONE);
-        setImportStatus("Копирование игры в Внутренняя память/" + GAME_FOLDER_NAME + "...");
+        uiBusy = true;
+        setImportStatus("Копирование игры в " + GAME_FOLDER_NAME + "...");
         importer.execute(() -> {
             File gameRoot = sharedGameRoot();
             File parent = gameRoot.getParentFile();
@@ -1430,12 +1067,16 @@ public final class MainActivity extends Activity {
                 File oldPrivateRoot = privateGameRoot();
                 if (oldPrivateRoot.exists()) deleteRecursively(oldPrivateRoot);
                 deleteRecursively(previous);
-                mainHandler.post(() -> showSharedGameFolder(null));
+                mainHandler.post(() -> {
+                    uiBusy = false;
+                    showSharedGameFolder(null);
+                });
             } catch (Exception error) {
                 try { deleteRecursively(staging); } catch (IOException ignored) {}
-                mainHandler.post(() -> setImportStatus("Ошибка импорта: " + error.getMessage()));
-            } finally {
-                mainHandler.post(() -> selectFolder.setEnabled(shaderBuilder == null));
+                mainHandler.post(() -> {
+                    uiBusy = false;
+                    setImportStatus("Ошибка импорта: " + error.getMessage());
+                });
             }
         });
     }
@@ -1447,8 +1088,8 @@ public final class MainActivity extends Activity {
         if (!destination.mkdirs() && !destination.isDirectory()) throw new IOException("Не удалось создать " + destination);
         for (DocumentFile child : source.listFiles()) {
             String name = child.getName();
-            if (name == null || name.isEmpty() || name.equals(".") || name.equals("..") ||
-                    name.contains("/") || name.contains("\\")) {
+            if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")
+                    || name.contains("/") || name.contains("\\")) {
                 throw new IOException("Папка игры содержит недопустимое имя файла.");
             }
             File target = new File(destination, name);
@@ -1511,24 +1152,17 @@ public final class MainActivity extends Activity {
 
     private void showSharedGameFolder(String notice) {
         File gameRoot = sharedGameRoot();
-        selectFolder.setEnabled(true);
-        if (downloadGame != null) downloadGame.setEnabled(true);
-        showChecks(gameRoot);
         if (isValidGameFolder(gameRoot)) {
-            setImportStatus((notice == null ? "" : notice + "\n") + "Папка игры: " + GAME_FOLDER_NAME);
-            launchGame.setVisibility(View.VISIBLE);
-            if (downloadGame != null) downloadGame.setVisibility(View.GONE);
-            selectFolder.setText("Сменить папку игры");
+            uiImportStatus = (notice == null ? "" : notice + " · ") + "Файлы готовы (" + GAME_FOLDER_NAME + ")";
         } else {
-            setImportStatus("Скачай архив игры с Google Диска или выбери распакованную папку с default.xex.");
-            launchGame.setVisibility(View.GONE);
-            if (downloadGame != null) downloadGame.setVisibility(View.VISIBLE);
-            selectFolder.setText("Выбрать папку с игрой");
+            uiImportStatus = "Скачай архив или выбери папку с default.xex";
         }
+        pushStateToWeb();
     }
 
     private void setImportStatus(String message) {
-        if (importStatus != null) importStatus.setText(message);
+        uiImportStatus = message;
+        pushStateToWeb();
     }
 
     private static void deleteRecursively(File file) throws IOException {
@@ -1536,14 +1170,5 @@ public final class MainActivity extends Activity {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteRecursively(child);
         if (!file.delete()) throw new IOException("Не удалось удалить " + file.getName());
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (shaderBuilder != null) {
-            shaderBuilder.cancel();
-        }
-        importer.shutdown();
-        super.onDestroy();
     }
 }

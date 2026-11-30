@@ -134,12 +134,13 @@ final class Diagnostics {
             info.append("\nОпишите, что произошло, как воспроизвести и издание игры.\n");
             add(zip, "informe.txt", info.toString().getBytes(StandardCharsets.UTF_8));
             add(zip, "gpu.json", gpu(context).toString(2).getBytes(StandardCharsets.UTF_8));
+            add(zip, "telemetry.json", HardwareTelemetry.snapshot(context).toString(2).getBytes(StandardCharsets.UTF_8));
             addFile(zip, "last-java-crash.txt", new File(context.getFilesDir(), "last-java-crash.txt"));
             File logs = new File(context.getFilesDir(), "f1_2012/user/logs");
             File[] nativeLogs = logs.listFiles(file -> file.isFile() && file.getName().endsWith(".log"));
             if (nativeLogs != null) {
                 Arrays.sort(nativeLogs, Comparator.comparingLong(File::lastModified).reversed());
-                for (int i = 0; i < Math.min(2, nativeLogs.length); i++) addFile(zip, "native/" + nativeLogs[i].getName(), nativeLogs[i]);
+                for (int i = 0; i < Math.min(3, nativeLogs.length); i++) addFile(zip, "native/" + nativeLogs[i].getName(), nativeLogs[i]);
             }
             addLogcat(zip);
             if (Build.VERSION.SDK_INT >= 30 && manager != null) addExitInfo(zip, manager, context);
