@@ -21,6 +21,8 @@ import java.util.Locale;
 final class HardwareTelemetry {
     private static long prevTotalCpu = -1;
     private static long prevIdleCpu = -1;
+    private static long prevProcCpuMs = -1;
+    private static long prevWallMs = -1;
 
     private HardwareTelemetry() {
     }
@@ -191,31 +193,45 @@ final class HardwareTelemetry {
 
     private static synchronized int sampleCpuUsage() {
         String line = readFirstLine("/proc/stat");
-        if (!line.startsWith("cpu ")) return -1;
-        String[] parts = line.trim().split("\\s+");
-        if (parts.length < 5) return -1;
-        try {
-            long user = Long.parseLong(parts[1]);
-            long nice = Long.parseLong(parts[2]);
-            long sys = Long.parseLong(parts[3]);
-            long idle = Long.parseLong(parts[4]);
-            long iowait = parts.length > 5 ? Long.parseLong(parts[5]) : 0;
-            long irq = parts.length > 6 ? Long.parseLong(parts[6]) : 0;
-            long softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0;
-            long total = user + nice + sys + idle + iowait + irq + softirq;
-            long idleAll = idle + iowait;
-            int pct = -1;
-            if (prevTotalCpu > 0 && total > prevTotalCpu) {
-                long dTotal = total - prevTotalCpu;
-                long dIdle = idleAll - prevIdleCpu;
-                pct = (int) Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) * 100.0) / dTotal)));
+        if (line.startsWith("cpu ")) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length >= 5) {
+                try {
+                    long user = Long.parseLong(parts[1]);
+                    long nice = Long.parseLong(parts[2]);
+                    long sys = Long.parseLong(parts[3]);
+                    long idle = Long.parseLong(parts[4]);
+                    long iowait = parts.length > 5 ? Long.parseLong(parts[5]) : 0;
+                    long irq = parts.length > 6 ? Long.parseLong(parts[6]) : 0;
+                    long softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0;
+                    long total = user + nice + sys + idle + iowait + irq + softirq;
+                    long idleAll = idle + iowait;
+                    int pct = -1;
+                    if (prevTotalCpu > 0 && total > prevTotalCpu) {
+                        long dTotal = total - prevTotalCpu;
+                        long dIdle = idleAll - prevIdleCpu;
+                        pct = (int) Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) * 100.0) / dTotal)));
+                    }
+                    prevTotalCpu = total;
+                    prevIdleCpu = idleAll;
+                    if (pct >= 0) return pct;
+                } catch (NumberFormatException ignored) {
+                }
             }
-            prevTotalCpu = total;
-            prevIdleCpu = idleAll;
-            return pct;
-        } catch (NumberFormatException e) {
-            return -1;
         }
+        // Fallback for Android 8–16 where /proc/stat is blocked by SELinux: process CPU %
+        long nowWall = System.currentTimeMillis();
+        long nowProc = android.os.Process.getElapsedCpuTime();
+        int pct = -1;
+        if (prevWallMs > 0 && nowWall > prevWallMs && nowProc >= prevProcCpuMs) {
+            int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+            double dWall = (nowWall - prevWallMs) * (double) cores;
+            double dCpu = (nowProc - prevProcCpuMs);
+            pct = (int) Math.max(0, Math.min(100, Math.round((dCpu * 100.0) / dWall)));
+        }
+        prevWallMs = nowWall;
+        prevProcCpuMs = nowProc;
+        return pct;
     }
 
     private static String readCpuInfoHardware() {
