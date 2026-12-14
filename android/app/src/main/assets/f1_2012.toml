@@ -1,0 +1,12 @@
+# RenderFix 2. Keep the guest's render-target and sample layout.
+gpu_plugin = "xenos"
+render_target_path_vulkan = "fbo"
+vulkan_async_skip_incomplete_frames = false
+async_shader_compilation = true
+gpu_cap_msaa = false
+native_2x_msaa = true
+vulkan_native_shader_features = false
+vulkan_dynamic_rendering = false
+readback_resolve = "small"
+vulkan_pipeline_creation_threads = 3
+vsync = true

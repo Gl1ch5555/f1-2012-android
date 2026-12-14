@@ -1,0 +1,24 @@
+This offline Java installer uses SDK/platform APIs, AndroidX Core 1.13.1
+and DocumentFile 1.0.1 (Android Open Source Project, Apache License 2.0),
+Apache Commons Compress 1.27.1 and its runtime dependencies (Apache License
+2.0; see upstream artifact notices), XZ for Java 1.10 (0BSD), and SDL3's
+Android Java sources (zlib licence; see SDL3-LICENSE.txt).
+
+This release ships the ARM64 Vulkan Xenos plugin compiled from the source
+overlay in the accompanying RenderFix archive plus the upstream SDK and its
+open-source dependencies. See RenderFix-Vulkan.txt for notices and licences.
+No proprietary game library or data is distributed here. The owner selects
+a compatible local installation or APK for the remaining runtime libraries;
+no rights to that software are transferred by this package.
+This release ships the ARM64 Vulkan Xenos plugin compiled from the source
+overlay in the accompanying RenderFix archive plus the upstream SDK and its
+open-source dependencies. See RenderFix-Vulkan.txt for notices and licences.
+No proprietary game library or data is distributed here. The owner selects
+a compatible local installation or APK for the remaining runtime libraries;
+no rights to that software are transferred by this package.
+This release ships the ARM64 Vulkan Xenos plugin compiled from the source
+overlay in the accompanying RenderFix archive plus the upstream SDK and its
+open-source dependencies. See RenderFix-Vulkan.txt for notices and licences.
+No proprietary game library or data is distributed here. The owner selects
+a compatible local installation or APK for the remaining runtime libraries;
+no rights to that software are transferred by this package.
