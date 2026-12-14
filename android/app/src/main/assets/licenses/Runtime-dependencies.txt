@@ -1,0 +1,9 @@
+This offline Java installer uses SDK/platform APIs, AndroidX Core 1.13.1
+and DocumentFile 1.0.1 (Android Open Source Project, Apache License 2.0),
+Apache Commons Compress 1.27.1 and its runtime dependencies (Apache License
+2.0; see upstream artifact notices), XZ for Java 1.10 (0BSD), and SDL3's
+Android Java sources (zlib licence; see SDL3-LICENSE.txt).
+
+No compiled native library or game data is distributed with this installer.
+The user explicitly chooses their own locally held compatible APK for
+the runtime bootstrap; licences and rights for its contents are not granted here.
