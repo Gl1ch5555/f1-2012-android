@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>F1 2012 • Паддок</title>
+<link rel="stylesheet" href="paddock.css">
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">F1 <i>2012</i></div>
+    <div class="ticker">
+      <span id="calCpuTxt">CPU</span>
+      <span id="homeGpuName">GPU</span>
+      <span id="calVer"></span>
+    </div>
+  </header>
+  <nav aria-label="Разделы">
+    <button class="nav-btn active" data-tab="home" onclick="switchTab('home')">Паддок</button>
+    <button class="nav-btn" data-tab="graphics" onclick="switchTab('graphics')">Графика</button>
+    <button class="nav-btn" data-tab="controls" onclick="switchTab('controls')">Управление</button>
+    <button class="nav-btn" data-tab="telemetry" onclick="switchTab('telemetry')">Телеметрия</button>
+    <button class="nav-btn" data-tab="system" onclick="switchTab('system')">Система</button>
+  </nav>
+  <main class="viewport">
+    <section class="tab-pane active" id="tab-home">
+      <div class="deck">
+        <div class="launch">
+          <div class="eyebrow"><i id="calDot"></i><span id="homeReadyTitle">Проверка файлов</span></div>
+          <div class="buttons">
+            <button id="btnInstalled" class="primary" hidden disabled onclick="act('useInstalledRuntime')">Взять из установленной F1</button>
+            <button id="btnRuntime" class="primary" disabled onclick="act('selectRuntime')">Выбрать оригинальный APK</button>
+            <button id="btnPlay" class="primary" hidden onclick="act('play')">Играть</button>
+            <button id="btnFolder" class="primary" disabled onclick="act('selectFolder')">Импорт папки</button>
+            <button id="btnArchive" disabled onclick="act('selectArchive')">Открыть архив / ISO</button>
+
+
+          </div>
+          <div id="progressBox" hidden>
+            <div class="progress-head"><span id="progressText"></span><b id="progressPct"></b></div>
+            <progress id="progressFill" max="100"></progress>
+          </div>
+          <div id="rowStatus" role="status">Подготовка…</div>
+          <p id="runtimeNote">Нужны модули v0.5.14-alpha и ваши файлы игры. Графика RenderFix 3 уже встроена. Исходный APK и сохранения не меняются.</p>
+          <p id="importNote" hidden>Есть папка с default.xex? Выберите её для локального импорта. Оригинал не изменится, скачивать заново не нужно.</p>
+        </div>
+        <div class="garage">
+          <div class="build"><span>RenderFix 3</span> <b id="homeProfile">Профиль графики</b></div>
+          <div class="showroom"><img alt="" src="single-seater.svg"></div>
+          <div class="garage-info">
+            <button onclick="switchTab('graphics')"><small id="homeGpuApi">Vulkan</small><b id="homeDriverTag">Драйвер</b></button>
+            <button onclick="switchTab('system')"><small>Свободно</small><b id="rowDisk">—</b></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-pane" id="tab-controls">
+      <div class="scroll-pane tel-grid">
+        <div class="section-block">
+          <div class="section-head">На трассе <span class="tag">Xbox 360</span></div>
+          <div class="data-rows">
+            <div class="data-row"><span>Руль • обзор</span><b>LS / RS</b></div>
+            <div class="data-row"><span>Газ • тормоз / задний ход</span><b>RT / LT</b></div>
+            <div class="data-row"><span>Передача выше • ниже</span><b>A / X</b></div>
+            <div class="data-row"><span>Ускорение KERS • крыло DRS</span><b>LB / Y</b></div>
+            <div class="data-row"><span>Камера • состояние болида</span><b>RB / B</b></div>
+            <div class="data-row"><span>Пауза • повтор</span><b>START / BACK</b></div>
+          </div>
+          <p>Нажмите «Гонка», чтобы включить руль и педали, «Меню» для возврата. В меню используйте крестовину, A для выбора и B для возврата. Подписи соответствуют стандартной раскладке.</p>
+        </div>
+        <div class="section-block">
+          <div class="section-head">Сенсорное управление</div>
+          <div id="touchOptions"></div>
+          <p>В «СЕТАПЕ» на трассе можно передвинуть кнопки, изменить размер и включить обзор. Переводите палец с газа на тормоз, не нажимая соседние кнопки. Если геймпад скрыл кнопки, коснитесь экрана.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: GRAPHICS -->
+    <section class="tab-pane" id="tab-graphics">
+      <div class="scroll-pane">
+        <div class="section-block backend-block">
+          <div class="section-head"><span>Рендер игры</span><span class="tag" id="rendererActive">Vulkan</span></div>
+          <div id="rendererChoices" role="group" aria-label="Графический API"></div>
+          <p id="rendererFallback" role="status" hidden>Сохранённый режим недоступен. Игра запустится на Vulkan.</p>
+          <p>Режим применяется при запуске. Папка игры и сохранения не меняются.</p>
+        </div>
+        <div id="gfxVulkan">
+        <div class="section-block">
+          <div class="section-head"><span>ПОДАЧА КАДРА</span><span class="tag">RENDERFIX 3</span></div>
+          <div id="outputPasses" class="preset-grid" role="group" aria-label="Обработка выходного кадра"></div>
+          <p>Растр использует другой проход Vulkan. «Без LUT» пропускает гостевую гамму для сравнения. Все режимы используют тот же игровой рендерер Vulkan, не OpenGL ES. Перезапустите игру, чтобы применить.</p>
+        </div>
+        <div class="section-block">
+          <div class="section-head">
+            <span>ПРОФИЛЬ ГРАФИКИ</span>
+            <span class="tag" id="gfxProfileTag">СВОЙ</span>
+          </div>
+          <div class="preset-grid" id="presetGrid"></div>
+          <div class="data-row"><span>Драйвер Vulkan</span><b>Системный</b></div>
+          <button class="opt-row" id="btnProbe" onclick="act('probeDriver')">
+            <div>
+              <div class="opt-title">ТЕСТ ДРАЙВЕРА VULKAN</div>
+              <div class="opt-sub">Проверка расширений и создания VkDevice</div>
+            </div>
+            <div class="opt-val">ЗАПУСТИТЬ ›</div>
+          </button>
+          <button class="opt-row" onclick="act('toggleStretch')">
+            <div>
+              <div class="opt-title">ФОРМАТ ЭКРАНА</div>
+              <div class="opt-sub">Растянуть или сохранить 16:9</div>
+            </div>
+            <div class="opt-val" id="gfxStretchVal">НА ВЕСЬ ЭКРАН ›</div>
+          </button>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <span>ПАРАМЕТРЫ VULKAN</span>
+            <span class="tag">CVARS</span>
+          </div>
+          <div id="optionsContainer"></div>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TELEMETRY & LOGS -->
+    <section class="tab-pane" id="tab-telemetry">
+      <div class="scroll-pane">
+        <div class="tel-grid">
+          <div class="section-block">
+            <div class="section-head">
+              <span>ПРОЦЕССОР (CPU)</span>
+              <span class="tag" id="telCpuBadge">—</span>
+            </div>
+            <div class="data-rows" style="padding:2px 14px">
+              <div class="data-row"><span class="data-lbl">SOC / АРХИТЕКТУРА</span><span class="data-val" id="telSoc">—</span></div>
+              <div class="data-row"><span class="data-lbl">BIG-CORE МАСКА</span><span class="data-val cyan" id="telBigMask">—</span></div>
+              <div class="data-row"><span class="data-lbl">ТЕМПЕРАТУРА</span><span class="data-val" id="telCpuTemp">—</span></div>
+              <div class="data-row"><span class="data-lbl">ОЗУ (ИСПОЛЬЗОВАНО)</span><span class="data-val" id="telRam">—</span></div>
+            </div>
+            <div class="core-grid" id="coreGrid"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <span>ГРАФИЧЕСКИЙ ПРОЦЕССОР (GPU)</span>
+              <span class="tag" id="telGpuCompat">—</span>
+            </div>
+            <div class="data-rows" style="padding:2px 14px">
+              <div class="data-row"><span class="data-lbl">УСТРОЙСТВО</span><span class="data-val" id="telGpuName">—</span></div>
+              <div class="data-row"><span class="data-lbl">VULKAN API</span><span class="data-val cyan" id="telVkApi">—</span></div>
+              <div class="data-row"><span class="data-lbl">ДРАЙВЕР</span><span class="data-val" id="telVkDriver">—</span></div>
+              <div class="data-row"><span class="data-lbl">ЧАСТОТА / НАГРУЗКА GPU</span><span class="data-val" id="telGpuClock">—</span></div>
+              <div class="data-row"><span class="data-lbl">DESCRIPTOR SETS</span><span class="data-val" id="telDescSets">—</span></div>
+            </div>
+            <div class="bc-row" id="bcRow"></div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <span>ЛОГИРОВАНИЕ CPU / GPU И ЖУРНАЛЫ</span>
+            <span class="tag" id="logFileBadge">f1_2012/user/logs</span>
+          </div>
+          <button class="opt-row" onclick="act('toggleTelemetryLogging')">
+            <div>
+              <div class="opt-title">ЗАПИСЬ ТЕЛЕМЕТРИИ CPU / GPU ВО ВРЕМЯ ИГРЫ</div>
+              <div class="opt-sub">Пишет частоты, нагрузку, температуру и ОЗУ в cpu_gpu_telemetry.log каждые 2 сек</div>
+            </div>
+            <div class="opt-val" id="telLogToggleVal">ВКЛ ›</div>
+          </button>
+          <div class="log-toolbar">
+            <button class="log-tab active" data-log="telemetry" onclick="selectLog('telemetry')">CPU / GPU ТЕЛЕМЕТРИЯ</button>
+            <button class="log-tab" data-log="native" onclick="selectLog('native')">ДВИЖОК (REXGLUE)</button>
+            <button class="log-tab" data-log="crash" onclick="selectLog('crash')">JAVA CRASH</button>
+            <span style="flex:1"></span>
+            <button class="log-tab" onclick="refreshLog()">↻ ОБНОВИТЬ</button>
+            <button class="log-tab" onclick="act('exportZip')">СОХРАНИТЬ ZIP</button>
+          </div>
+          <pre class="log-pre" id="logPre">Загрузка лога…</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SYSTEM -->
+    <section class="tab-pane" id="tab-system">
+      <div class="scroll-pane">
+        <div class="section-block">
+          <div class="section-head">
+            <span>СЕРВИС</span>
+            <span class="tag" id="sysVerTag"></span>
+          </div>
+          <div class="data-row"><span class="data-lbl">Устройство</span><b id="stripInfo"></b></div>
+          <div class="data-row"><span class="data-lbl">Папка</span><b id="rowFolder"></b></div>
+          <div class="data-row"><span class="data-lbl">default.xex</span><b id="rowXex"></b></div>
+          <button class="opt-row" onclick="act('openSaves')">
+            <div>
+              <div class="opt-title">СОХРАНЕНИЯ ИГРЫ</div>
+              <div class="opt-sub">Экспорт, импорт и резервная копия профиля</div>
+            </div>
+            <div class="opt-val">ОТКРЫТЬ ›</div>
+          </button>
+          <button class="opt-row" onclick="act('exportZip')">
+            <div>
+              <div class="opt-title">СОБРАТЬ ДИАГНОСТИЧЕСКИЙ ZIP</div>
+              <div class="opt-sub">Модель, GPU, телеметрия CPU/GPU, native-логи и logcat</div>
+            </div>
+            <div class="opt-val">СОХРАНИТЬ ZIP ›</div>
+          </button>
+          <button class="opt-row" onclick="act('exportGithub')">
+            <div>
+              <div class="opt-title">СООБЩИТЬ ОБ ОШИБКЕ</div>
+              <div class="opt-sub">Сохранить ZIP и открыть форму Issue</div>
+            </div>
+            <div class="opt-val">GITHUB ›</div>
+          </button>
+          <button class="opt-row" onclick="confirmReset()">
+            <div>
+              <div class="opt-title">СБРОСИТЬ НАСТРОЙКИ ГРАФИКИ</div>
+              <div class="opt-sub">Вернуть рекомендованные значения для EGO 2.0</div>
+            </div>
+            <div class="opt-val" style="color:var(--warn)">СБРОСИТЬ ›</div>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+</div>
+<!-- IN-PAGE RECTILINEAR MODAL -->
+<div class="modal-back" id="modalBack" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <span class="modal-title" id="modalTitle">ВЫБОР</span>
+      <button class="btn" aria-label="Закрыть" type="button" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<script src="launcher.js"></script>
+</body>
+</html>

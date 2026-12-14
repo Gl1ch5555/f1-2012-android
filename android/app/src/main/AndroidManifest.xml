@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- One exact local donor package. No broad package visibility or network access. -->
+    <queries><package android:name="com.f12012.android" /></queries>
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00400000" android:required="false" />
+    <!-- The OpenGL ES backend needs GLES 3.2 (3.1 where possible); Vulkan stays optional. -->
+    <uses-feature android:glEsVersion="0x00030001" android:required="false" />
+    <application
+        android:debuggable="false"
+        android:name=".DiagnosticsApplication"
+        android:allowBackup="false"
+        android:appCategory="game"
+        android:isGame="true"
+        android:icon="@drawable/ic_paddock"
+        android:label="F1 2012 • RenderFix 3"
+        android:roundIcon="@drawable/ic_paddock"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:usesCleartextTraffic="false">
+        <provider
+            android:name=".ReportFileProvider"
+            android:authorities="${applicationId}.reports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/report_paths" />
+        </provider>
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="sensorLandscape"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".GpuProbeActivity" android:exported="false"
+            android:process=":gpu_probe" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity
+            android:name=".GameActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+    </application>
+</manifest>
